@@ -185,10 +185,6 @@ mise run dev
         └── 設定ページ
 ```
 
-### ファイル編集の画面
-
-![ファイル編集の画面](screenshots/dark/1180x760/diff/editor.png)
-
 ### 履歴の画面
 
 ![履歴の画面](screenshots/dark/1180x760/history/history.png)
