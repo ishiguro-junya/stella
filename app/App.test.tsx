@@ -543,7 +543,7 @@ describe('App repository attach', () => {
       within(actions)
         .getAllByRole('button')
         .map((button) => button.textContent),
-    ).toEqual(['History', 'Diff', 'Activity', 'Repository', 'Settings']);
+    ).toEqual(['', '', '', '', '']);
   });
 
   it('keeps a manual update check out of the titlebar', async () => {
@@ -638,8 +638,8 @@ describe('App repository attach', () => {
       repositoryList,
     ]);
     expect(within(titlebarActions).getAllByRole('button')).toEqual([
-      history,
       diff,
+      history,
       activity,
       repositoryList,
       settings,
@@ -656,8 +656,8 @@ describe('App repository attach', () => {
     expect(container.querySelector('.settings-sidebar-footer')).not.toBeInTheDocument();
     expect(within(titlebarContext).queryByRole('button')).not.toBeInTheDocument();
     expect(within(titlebarActions).getAllByRole('button')).toEqual([
-      history,
       diff,
+      history,
       activity,
       repositoryList,
       settings,
@@ -765,9 +765,17 @@ describe('App repository attach', () => {
     let history = screen.getByRole('button', { name: 'History' });
     let activity = screen.getByRole('button', { name: 'Activity' });
     let settings = screen.getByRole('button', { name: 'Settings' });
+    expect(history.querySelector('.lucide-git-graph')).toBeInTheDocument();
     expect(diff).toHaveAttribute('aria-current', 'page');
     expectOnlyCurrentDestination(diff);
     expect(diff.querySelector('.lucide-file-diff')).toBeInTheDocument();
+    expect(diff).toHaveTextContent('');
+    await user.hover(diff);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Diff');
+    await user.unhover(diff);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+    diff.focus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Diff');
     expect(document.querySelector('.titlebar-brand')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Stella' })).not.toBeInTheDocument();
     const repositoryList = screen.getByRole('button', { name: 'Repository' });
@@ -1454,7 +1462,7 @@ describe('App repository attach', () => {
     await user.click(history);
     expect(history).toHaveFocus();
     expect(history).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByText('History')).toBeVisible();
+    expect(screen.getByRole('complementary', { name: 'Commit history' })).toBeVisible();
 
     await user.click(diff);
     expect(diff).toHaveFocus();
@@ -1586,7 +1594,7 @@ describe('App repository attach', () => {
     await waitFor(() => expect(readPreferences().lastSelectedRepoPath).toBe(second.path));
   });
 
-  it('restores the saved available repository with OpenExisting and shows History once', async () => {
+  it('restores the saved available repository with OpenExisting and shows Diff once', async () => {
     Object.defineProperty(globalThis, '__TAURI_INTERNALS__', { configurable: true, value: {} });
     tauriWindowMock.show.mockClear();
     const repo = repoSnapshot({ path: '/tmp/restored-stella' });
@@ -1643,8 +1651,8 @@ describe('App repository attach', () => {
       expect(adapter.attach).toHaveBeenCalledWith({ kind: 'openExisting', path: repo.path }),
     );
     expect(adapter.attach).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole('separator', { name: 'History list width' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-current', 'page');
+    expect(await screen.findByRole('separator', { name: 'Diff list width' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Diff' })).toHaveAttribute('aria-current', 'page');
     await waitFor(() => expect(tauriWindowMock.show).toHaveBeenCalledOnce());
     Reflect.deleteProperty(globalThis, '__TAURI_INTERNALS__');
   });

@@ -245,7 +245,7 @@ describe('history action placement', () => {
 describe('workspace pane resizing', () => {
   it('uses one full-width header and a fixed footer inside the History left pane', () => {
     expect(styles).toMatch(
-      /\.app-header\s*\{[^}]*height:\s*64px;[^}]*border-bottom:\s*1px solid var\(--border-subtle\);/u,
+      /\.app-header\s*\{[^}]*height:\s*48px;[^}]*border-bottom:\s*1px solid var\(--border-subtle\);/u,
     );
     expect(styles).toMatch(
       /\.window-header-content\s*\{[^}]*height:\s*100%;[^}]*padding:\s*0 10px 0 84px;/u,
@@ -270,6 +270,13 @@ describe('workspace pane resizing', () => {
     expect(styles).not.toMatch(/\.titlebar-brand/u);
     expect(styles).toMatch(
       /\.titlebar-menu-button\[aria-current='page'\]\s*\{[^}]*background:\s*var\(--interactive-selected-surface\);[^}]*color:\s*var\(--interactive-selected-foreground\);/u,
+    );
+    expect(styles).toMatch(/\.app-header\s*\{[^}]*height:\s*48px;/u);
+    expect(styles).toMatch(
+      /\.titlebar-menu-button\s*\{[^}]*width:\s*32px;[^}]*min-height:\s*32px;[^}]*padding:\s*0;/u,
+    );
+    expect(styles).toMatch(
+      /\.titlebar-menu-button > \.lucide\s*\{[^}]*width:\s*18px;[^}]*height:\s*18px;/u,
     );
     expect(styles).toMatch(/\.sidebar-toggle-button\s*\{[^}]*flex:\s*none;/u);
     // 埋め込みWebDriverのキーボードフォーカス判定はフレーキーなため、線の配置はCSSで固定する。
@@ -369,7 +376,7 @@ describe('translated sentence layout', () => {
 describe('toast placement', () => {
   it('places every toast at the center of the header', () => {
     expect(styles).toMatch(
-      /\.global-notice\.info,\s*\.file-action-notice\.info\s*\{[^}]*position:\s*fixed;[^}]*top:\s*32px;[^}]*left:\s*50%;[^}]*transform:\s*translate\(-50%,\s*-50%\);/u,
+      /\.global-notice\.info,\s*\.file-action-notice\.info\s*\{[^}]*position:\s*fixed;[^}]*top:\s*24px;[^}]*left:\s*50%;[^}]*transform:\s*translate\(-50%,\s*-50%\);/u,
     );
     expect(styles).not.toMatch(/\.file-action-notice\.info\s*\{[^}]*(?:right|bottom):/u);
   });

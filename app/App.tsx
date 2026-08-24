@@ -14,7 +14,7 @@ import {
   FileDiff,
   FolderGit2,
   GitBranch,
-  History as HistoryIcon,
+  GitGraph,
   PanelLeftClose,
   PanelLeftOpen,
   Settings as SettingsIcon,
@@ -537,7 +537,7 @@ export function App({
     () =>
       initialPreferences.lastSelectedRepoPath &&
       initialPreferences.registeredRepoPaths.includes(initialPreferences.lastSelectedRepoPath)
-        ? 'history'
+        ? 'diff'
         : undefined,
   );
   const [addRepositoryDialog, setAddRepositoryDialog] = useState<AddRepositoryState>();
@@ -1408,7 +1408,7 @@ export function App({
         requestNavigationRef.current({
           repoId: attached.repoId,
           page: 'workspace',
-          view: 'history',
+          view: 'diff',
         });
       })
       .catch(() => {
@@ -2611,21 +2611,8 @@ export function App({
                 <Button
                   type="button"
                   className="titlebar-menu-button"
-                  aria-label={t('history')}
-                  aria-current={activeNavigationPage === 'history' ? 'page' : undefined}
-                  disabled={!repo}
-                  onClick={() => {
-                    if (page !== 'workspace' || activeWorkspaceView !== 'history')
-                      requestNavigation({ page: 'workspace', view: 'history' });
-                  }}
-                >
-                  <HistoryIcon aria-hidden="true" focusable="false" />
-                  <span>{t('history')}</span>
-                </Button>
-                <Button
-                  type="button"
-                  className="titlebar-menu-button"
                   aria-label={t('diff')}
+                  tooltip={t('diff')}
                   aria-current={activeNavigationPage === 'diff' ? 'page' : undefined}
                   disabled={!repo}
                   onClick={() => {
@@ -2634,12 +2621,26 @@ export function App({
                   }}
                 >
                   <FileDiff aria-hidden="true" focusable="false" />
-                  <span>{t('diff')}</span>
+                </Button>
+                <Button
+                  type="button"
+                  className="titlebar-menu-button"
+                  aria-label={t('history')}
+                  tooltip={t('history')}
+                  aria-current={activeNavigationPage === 'history' ? 'page' : undefined}
+                  disabled={!repo}
+                  onClick={() => {
+                    if (page !== 'workspace' || activeWorkspaceView !== 'history')
+                      requestNavigation({ page: 'workspace', view: 'history' });
+                  }}
+                >
+                  <GitGraph aria-hidden="true" focusable="false" />
                 </Button>
                 <Button
                   type="button"
                   className="titlebar-menu-button activity-toggle"
                   aria-label={t('appActivity')}
+                  tooltip={t('appActivity')}
                   aria-current={activeNavigationPage === 'activity' ? 'page' : undefined}
                   disabled={!repo}
                   onClick={() => {
@@ -2647,12 +2648,12 @@ export function App({
                   }}
                 >
                   <ChartNoAxesCombined aria-hidden="true" focusable="false" />
-                  <span>{t('appActivity')}</span>
                 </Button>
                 <Button
                   type="button"
                   className="titlebar-menu-button"
                   aria-label={t('repositoryList')}
+                  tooltip={t('repositoryList')}
                   aria-current={activeNavigationPage === 'repositories' ? 'page' : undefined}
                   onClick={() => {
                     if (repositoryLandingVisible) {
@@ -2664,12 +2665,12 @@ export function App({
                   }}
                 >
                   <FolderGit2 aria-hidden="true" focusable="false" />
-                  <span>{t('repositoryList')}</span>
                 </Button>
                 <Button
                   type="button"
                   className="titlebar-menu-button"
                   aria-label={t('appSettings')}
+                  tooltip={t('appSettings')}
                   aria-current={activeNavigationPage === 'settings' ? 'page' : undefined}
                   onClick={() => {
                     if (page === 'settings') {
@@ -2680,7 +2681,6 @@ export function App({
                   }}
                 >
                   <SettingsIcon aria-hidden="true" focusable="false" />
-                  <span>{t('appSettings')}</span>
                 </Button>
               </nav>
             </div>

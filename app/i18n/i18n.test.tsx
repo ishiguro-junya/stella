@@ -113,10 +113,13 @@ describe('Stella i18n', () => {
     expect(translate('en', 'reset')).toBe('Reset');
     expect(translate('en', 'actionCopySelectedLines')).toBe('Copy Selected Lines');
     expect(translate('en', 'actionCloneRepository')).toBe('Clone Repository');
-    expect(translate('ja', 'appActivity')).toBe('活動');
+    expect(translate('ja', 'appActivity')).toBe('アクティビティ');
     expect(translate('ja', 'appNavigation')).toBe('アプリのナビゲーション');
-    expect(translate('ja', 'diff')).toBe('差分');
-    expect(translate('ja', 'history')).toBe('履歴');
+    expect(translate('ja', 'diff')).toBe('変更差分');
+    expect(translate('ja', 'history')).toBe('変更履歴');
+    expect(translate('ja', 'settingsCategoryDiff')).toBe('変更差分');
+    expect(translate('ja', 'commitHistory')).toBe('変更履歴');
+    expect(translate('ja', 'repositoryList')).toBe('リポジトリ一覧');
     expect(translate('ja', 'staged')).toBe('ステージ済み');
     expect(translate('ja', 'unstaged')).toBe('未ステージ');
     expect(translate('ja', 'uncommittedChanges')).toBe('未コミットの変更');
@@ -142,7 +145,7 @@ describe('Stella i18n', () => {
     expect(translate('ja', 'conventionalCommitsDisabled')).toBe('通常形式');
     expect(translate('ja', 'stage')).toBe('ステージ');
     expect(translate('ja', 'unstage')).toBe('ステージ解除');
-    expect(translate('ja', 'diff')).toBe('差分');
+    expect(translate('ja', 'diff')).toBe('変更差分');
     expect(translate('ja', 'conflicted')).toBe('競合');
     expect(translate('ja', 'pull')).toBe('プル');
     expect(translate('ja', 'push')).toBe('プッシュ');

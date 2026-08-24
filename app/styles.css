@@ -756,7 +756,7 @@ kbd {
   position: relative;
   display: block;
   flex: none;
-  height: 64px;
+  height: 48px;
   min-width: 0;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-toolbar);
@@ -934,16 +934,12 @@ button:where(:has(> .lucide)) > span {
 .titlebar-menu-button {
   position: relative;
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 48px;
-  min-height: 52px;
-  gap: 4px;
-  padding: 6px 10px;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
   color: var(--text-secondary);
-  font-size: 0.6875rem;
-  font-weight: 600;
 }
 .titlebar-menu-button > .lucide {
   width: 18px;
@@ -1034,7 +1030,7 @@ button:where(:has(> .lucide)) > span {
 .file-action-notice.info {
   position: fixed;
   z-index: 40;
-  top: 32px;
+  top: 24px;
   left: 50%;
   width: max-content;
   max-width: min(420px, calc(100vw - 24px));
