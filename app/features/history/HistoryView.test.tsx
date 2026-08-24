@@ -243,7 +243,10 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 async function openCommitMenu(
   user: ReturnType<typeof userEvent.setup>,
@@ -1050,6 +1053,462 @@ diff --git a/second.svg b/second.svg
 
     await user.clear(search);
     expect(await screen.findByRole('button', { name: /local-head/u })).toBeVisible();
+  });
+
+  it('waits for settled non-IME input before searching and keeps the current list while waiting', async () => {
+    vi.useFakeTimers();
+    const historySearch = new Promise<QueryResult>(() => undefined);
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') return historySearch;
+      if (request.kind === 'commitDetails')
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: [commitSummary('local-head')] })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => vi.advanceTimersByTime(349));
+    expect(query.mock.calls.some(([request]) => request.kind === 'history')).toBe(false);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'history', search: 'claude' }),
+    );
+    expect(screen.getByRole('button', { name: /local-head/u })).toBeVisible();
+
+    fireEvent.compositionStart(search);
+    fireEvent.change(search, { target: { value: 'claude code' } });
+    await act(async () => vi.advanceTimersByTime(350));
+    expect(query).toHaveBeenCalledTimes(2);
+    fireEvent.compositionEnd(search, { data: ' code' });
+    await act(async () => vi.advanceTimersByTime(349));
+    expect(query).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(query).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'history', search: 'claude code' }),
+    );
+    vi.useRealTimers();
+  });
+
+  it('ignores an old sentinel until the first search page is ready', async () => {
+    vi.useFakeTimers();
+    const initial = linearHistory('current', HISTORY_PAGE_SIZE);
+    const searchPage = linearHistory('search', HISTORY_PAGE_SIZE);
+    let resolveSearch!: (result: QueryResult) => void;
+    const firstSearchPage = new Promise<QueryResult>((resolve) => {
+      resolveSearch = resolve;
+    });
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') {
+        if (request.search === 'claude' && request.skip === 0) return firstSearchPage;
+        if (request.search === 'claude' && request.skip === HISTORY_PAGE_SIZE) {
+          return Promise.resolve({
+            kind: 'history' as const,
+            commits: [commitSummary(`search-${HISTORY_PAGE_SIZE}`)],
+          });
+        }
+        return Promise.resolve({ kind: 'history' as const, commits: [] });
+      }
+      if (request.kind === 'commitDetails') {
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      }
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: initial })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const oldObserver = latestIntersectionObserver();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search history' }), {
+      target: { value: 'claude' },
+    });
+    await act(async () => vi.advanceTimersByTime(350));
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'history', skip: 0, search: 'claude' }),
+    );
+
+    intersect(oldObserver);
+    expect(query.mock.calls.filter(([request]) => request.kind === 'history')).toHaveLength(1);
+
+    const pendingSearchObserver = latestIntersectionObserver();
+    await act(async () => {
+      resolveSearch({ kind: 'history', commits: searchPage });
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('button', { name: /^search-0/u })).toBeVisible();
+
+    intersect(pendingSearchObserver);
+    await act(async () => await Promise.resolve());
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'history',
+        skip: HISTORY_PAGE_SIZE,
+        search: 'claude',
+      }),
+    );
+    vi.useRealTimers();
+  });
+
+  it('does not append an in-flight search page while newer input waits to settle', async () => {
+    vi.useFakeTimers();
+    const firstPage = linearHistory('search', HISTORY_PAGE_SIZE);
+    const stalePage = [commitSummary('stale-page')];
+    let resolveNextPage: ((result: QueryResult) => void) | undefined;
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') {
+        if (request.search === 'claude' && request.skip === 0) {
+          return Promise.resolve({ kind: 'history' as const, commits: firstPage });
+        }
+        if (request.search === 'claude' && request.skip === HISTORY_PAGE_SIZE) {
+          return new Promise<QueryResult>((resolve) => {
+            resolveNextPage = resolve;
+          });
+        }
+        return Promise.resolve({ kind: 'history' as const, commits: [] });
+      }
+      if (request.kind === 'commitDetails') {
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      }
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: linearHistory('local', HISTORY_PAGE_SIZE) })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('button', { name: /^search-0/u })).toBeVisible();
+
+    intersect(latestIntersectionObserver());
+    await act(async () => await Promise.resolve());
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'history', skip: HISTORY_PAGE_SIZE, search: 'claude' }),
+    );
+
+    fireEvent.change(search, { target: { value: 'claudex' } });
+    await act(async () => resolveNextPage?.({ kind: 'history', commits: stalePage }));
+
+    expect(screen.queryByRole('button', { name: /stale-page/u })).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it('restarts a discarded search page when input returns to its active search', async () => {
+    vi.useFakeTimers();
+    const firstPage = linearHistory('search', HISTORY_PAGE_SIZE);
+    const resumedPage = [commitSummary('resumed-page')];
+    let resolveFirstPage: ((result: QueryResult) => void) | undefined;
+    let resolveSecondPage: ((result: QueryResult) => void) | undefined;
+    let pageRequests = 0;
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') {
+        if (request.search === 'claude' && request.skip === 0) {
+          return Promise.resolve({ kind: 'history' as const, commits: firstPage });
+        }
+        if (request.search === 'claude' && request.skip === HISTORY_PAGE_SIZE) {
+          pageRequests += 1;
+          return new Promise<QueryResult>((resolve) => {
+            if (pageRequests === 1) resolveFirstPage = resolve;
+            else resolveSecondPage = resolve;
+          });
+        }
+        return Promise.resolve({ kind: 'history' as const, commits: [] });
+      }
+      if (request.kind === 'commitDetails') {
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      }
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: linearHistory('local', HISTORY_PAGE_SIZE) })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+      await Promise.resolve();
+    });
+    intersect(latestIntersectionObserver());
+    await act(async () => await Promise.resolve());
+    fireEvent.change(search, { target: { value: 'claudex' } });
+    await act(async () => resolveFirstPage?.({ kind: 'history', commits: [] }));
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => vi.advanceTimersByTime(350));
+
+    expect(pageRequests).toBe(2);
+    await act(async () => resolveSecondPage?.({ kind: 'history', commits: resumedPage }));
+    expect(screen.getByRole('button', { name: /resumed-page/u })).toBeVisible();
+    vi.useRealTimers();
+  });
+
+  it('keeps an in-flight response valid when input returns to the active search', async () => {
+    vi.useFakeTimers();
+    let resolveClaude: ((result: QueryResult) => void) | undefined;
+    const claudeSearch = new Promise<QueryResult>((resolve) => {
+      resolveClaude = resolve;
+    });
+    const result = { ...commitSummary('claude-result'), subject: 'fix: claude result' };
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') return claudeSearch;
+      if (request.kind === 'commitDetails')
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: [commitSummary('local-head')] })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => vi.advanceTimersByTime(350));
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'history', search: 'claude' }),
+    );
+
+    fireEvent.change(search, { target: { value: 'claudex' } });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => resolveClaude?.({ kind: 'history', commits: [result] }));
+
+    expect(screen.getByRole('button', { name: /fix: claude result/u })).toBeVisible();
+    expect(document.querySelector('.history-search-loading')).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it('does not apply an in-flight response while newer input waits to settle', async () => {
+    vi.useFakeTimers();
+    let resolveClaude: ((result: QueryResult) => void) | undefined;
+    const staleResult = { ...commitSummary('stale-result'), subject: 'fix: stale result' };
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') {
+        return new Promise<QueryResult>((resolve) => {
+          resolveClaude = resolve;
+        });
+      }
+      if (request.kind === 'commitDetails')
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: [commitSummary('local-head')] })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => vi.advanceTimersByTime(350));
+    fireEvent.change(search, { target: { value: 'claudex' } });
+    await act(async () => resolveClaude?.({ kind: 'history', commits: [staleResult] }));
+
+    const current = document.querySelector<HTMLButtonElement>(
+      '[data-history-commit-oid="local-head"]',
+    );
+    expect(current).toHaveAttribute('aria-current', 'true');
+    expect(screen.queryByRole('button', { name: /fix: stale result/u })).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it('does not apply an in-flight response while an IME composition is active', async () => {
+    vi.useFakeTimers();
+    let resolveClaude: ((result: QueryResult) => void) | undefined;
+    const staleResult = { ...commitSummary('stale-result'), subject: 'fix: stale result' };
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') {
+        return new Promise<QueryResult>((resolve) => {
+          resolveClaude = resolve;
+        });
+      }
+      if (request.kind === 'commitDetails')
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: [commitSummary('local-head')] })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => vi.advanceTimersByTime(350));
+    fireEvent.compositionStart(search);
+    fireEvent.change(search, { target: { value: 'claude code' } });
+    await act(async () => resolveClaude?.({ kind: 'history', commits: [staleResult] }));
+
+    const current = document.querySelector<HTMLButtonElement>(
+      '[data-history-commit-oid="local-head"]',
+    );
+    expect(current).toHaveAttribute('aria-current', 'true');
+    expect(screen.queryByRole('button', { name: /fix: stale result/u })).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it('restarts a discarded search when input returns to its active search', async () => {
+    vi.useFakeTimers();
+    let resolveFirstClaude: ((result: QueryResult) => void) | undefined;
+    let resolveSecondClaude: ((result: QueryResult) => void) | undefined;
+    let claudeRequests = 0;
+    const result = { ...commitSummary('claude-result'), subject: 'fix: claude result' };
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') {
+        claudeRequests += 1;
+        return new Promise<QueryResult>((resolve) => {
+          if (claudeRequests === 1) resolveFirstClaude = resolve;
+          else resolveSecondClaude = resolve;
+        });
+      }
+      if (request.kind === 'commitDetails')
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: [commitSummary('local-head')] })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => vi.advanceTimersByTime(350));
+    fireEvent.change(search, { target: { value: 'claudex' } });
+    await act(async () => resolveFirstClaude?.({ kind: 'history', commits: [] }));
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => vi.advanceTimersByTime(350));
+
+    expect(query).toHaveBeenCalledTimes(3);
+    await act(async () => resolveSecondClaude?.({ kind: 'history', commits: [result] }));
+    expect(screen.getByRole('button', { name: /fix: claude result/u })).toBeVisible();
+    expect(document.querySelector('.history-search-loading')).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it('ignores an older response after a new search is confirmed', async () => {
+    vi.useFakeTimers();
+    let resolveClaude: ((result: QueryResult) => void) | undefined;
+    let resolveClaudex: ((result: QueryResult) => void) | undefined;
+    const query = vi.fn<WorkspaceAdapter['query']>((request) => {
+      if (request.kind === 'history') {
+        return new Promise<QueryResult>((resolve) => {
+          if (request.search === 'claude') resolveClaude = resolve;
+          else resolveClaudex = resolve;
+        });
+      }
+      if (request.kind === 'commitDetails')
+        return Promise.resolve({
+          kind: 'commitDetails' as const,
+          commit: commitDetails(undefined),
+        });
+      return Promise.resolve({ kind: 'activity' as const, entries: [] });
+    });
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: [commitSummary('local-head')] })}
+        adapter={adapterWithQuery(query)}
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(search, { target: { value: 'claude' } });
+    await act(async () => vi.advanceTimersByTime(350));
+    fireEvent.change(search, { target: { value: 'claudex' } });
+    await act(async () => vi.advanceTimersByTime(350));
+    await act(async () =>
+      resolveClaude?.({ kind: 'history', commits: [{ ...commitSummary('old'), subject: 'old' }] }),
+    );
+
+    expect(screen.queryByRole('button', { name: /old/u })).not.toBeInTheDocument();
+    expect(document.querySelector('.history-search-loading')).toBeInTheDocument();
+    await act(async () =>
+      resolveClaudex?.({ kind: 'history', commits: [{ ...commitSummary('new'), subject: 'new' }] }),
+    );
+
+    expect(screen.getByRole('button', { name: /^new/u })).toBeVisible();
+    expect(document.querySelector('.history-search-loading')).not.toBeInTheDocument();
+    vi.useRealTimers();
   });
 
   it('shows an empty state when operation history has no search matches', async () => {

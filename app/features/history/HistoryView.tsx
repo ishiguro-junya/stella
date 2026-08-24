@@ -1060,9 +1060,18 @@ export function HistoryView({
   const [paintedGraphRevision, setPaintedGraphRevision] = useState<string>();
   const [historySearch, setHistorySearch] = useState('');
   const [activeHistorySearch, setActiveHistorySearch] = useState('');
+  const [historySearchRetry, setHistorySearchRetry] = useState(0);
+  const [historyPageRetry, setHistoryPageRetry] = useState(0);
+  const [historySearchComposing, setHistorySearchComposing] = useState(false);
   const [searchingHistory, setSearchingHistory] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const historySearchRef = useRef<HTMLInputElement>(null);
+  const historySearchValueRef = useRef('');
+  const historySearchComposingRef = useRef(false);
+  const discardedHistorySearchRequestIdRef = useRef<number | undefined>(undefined);
+  const discardedHistoryPageRequestRef = useRef<{ search: string; skip: number } | undefined>(
+    undefined,
+  );
   const historyListRef = useRef<HTMLOListElement>(null);
   const historyEndRef = useRef<HTMLLIElement>(null);
   const historyRowRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -1072,6 +1081,7 @@ export function HistoryView({
   const focusedRepoRef = useRef<string | undefined>(undefined);
   const loadingMoreRef = useRef(false);
   const historyRequestIdRef = useRef(0);
+  const initialSearchRequestIdRef = useRef<number | undefined>(undefined);
   const visibleHistory = useMemo(
     () => assignHistoryLanes(historyPage.commits),
     [historyPage.commits],
@@ -1219,14 +1229,29 @@ export function HistoryView({
   }, [adapter, deferredSelectedOid, repo.repoId, reportRuntimeError, t]);
 
   useEffect(() => {
+    if (historySearchComposing) return undefined;
     const normalizedSearch = historySearch.trim();
     if (!normalizedSearch) {
       setActiveHistorySearch('');
       return undefined;
     }
-    const timeout = window.setTimeout(() => setActiveHistorySearch(normalizedSearch), 180);
+    const timeout = window.setTimeout(() => {
+      const discardedPage = discardedHistoryPageRequestRef.current;
+      if (normalizedSearch === activeHistorySearch && discardedPage?.search === normalizedSearch) {
+        setHistoryPageRetry((current) => current + 1);
+        return;
+      }
+      if (
+        normalizedSearch === activeHistorySearch &&
+        discardedHistorySearchRequestIdRef.current === historyRequestIdRef.current
+      ) {
+        setHistorySearchRetry((current) => current + 1);
+        return;
+      }
+      setActiveHistorySearch(normalizedSearch);
+    }, 350);
     return () => window.clearTimeout(timeout);
-  }, [historySearch]);
+  }, [activeHistorySearch, historySearch, historySearchComposing]);
 
   useEffect(() => {
     const focusHistorySearch = (event: KeyboardEvent): void => {
@@ -1251,8 +1276,11 @@ export function HistoryView({
   useEffect(() => {
     historyRequestIdRef.current += 1;
     loadingMoreRef.current = false;
+    discardedHistoryPageRequestRef.current = undefined;
     setLoadingMore(false);
     if (!activeHistorySearch) {
+      discardedHistorySearchRequestIdRef.current = undefined;
+      initialSearchRequestIdRef.current = undefined;
       setSearchingHistory(false);
       setHistoryPage(initialHistoryPage(repo.history));
       return undefined;
@@ -1260,9 +1288,13 @@ export function HistoryView({
 
     let cancelled = false;
     const requestId = historyRequestIdRef.current;
+    discardedHistorySearchRequestIdRef.current = undefined;
+    const isCurrentSearch = (): boolean =>
+      !historySearchComposingRef.current &&
+      historySearchValueRef.current.trim() === activeHistorySearch;
+    initialSearchRequestIdRef.current = requestId;
     setError(undefined);
     setSearchingHistory(true);
-    setHistoryPage({ commits: [], nextSkip: 0, complete: true });
     void adapter
       .query({
         kind: 'history',
@@ -1272,21 +1304,35 @@ export function HistoryView({
         search: activeHistorySearch,
       })
       .then((result) => {
-        if (cancelled || requestId !== historyRequestIdRef.current || result.kind !== 'history')
+        if (
+          cancelled ||
+          requestId !== historyRequestIdRef.current ||
+          !isCurrentSearch() ||
+          result.kind !== 'history'
+        )
           return;
         setHistoryPage({
           commits: result.commits,
           nextSkip: result.commits.length,
           complete: result.commits.length < HISTORY_PAGE_SIZE,
         });
+        if (initialSearchRequestIdRef.current === requestId) {
+          initialSearchRequestIdRef.current = undefined;
+        }
       })
       .catch((cause: unknown) => {
-        if (!cancelled && requestId === historyRequestIdRef.current) {
+        if (!cancelled && requestId === historyRequestIdRef.current && isCurrentSearch()) {
           reportRuntimeError(t('searchHistoryFailedTitle'), cause, t('searchHistoryFailed'));
         }
       })
       .finally(() => {
-        if (!cancelled && requestId === historyRequestIdRef.current) setSearchingHistory(false);
+        if (!cancelled && requestId === historyRequestIdRef.current) {
+          if (isCurrentSearch()) {
+            setSearchingHistory(false);
+          } else {
+            discardedHistorySearchRequestIdRef.current = requestId;
+          }
+        }
       });
     return () => {
       cancelled = true;
@@ -1299,6 +1345,7 @@ export function HistoryView({
     repo.repoId,
     reportRuntimeError,
     t,
+    historySearchRetry,
   ]);
 
   useEffect(() => {
@@ -1404,7 +1451,18 @@ export function HistoryView({
   });
 
   const loadMoreHistory = useCallback(async (): Promise<void> => {
-    if (loadingMoreRef.current || historyPage.complete) return;
+    const isCurrentSearch = (): boolean =>
+      !activeHistorySearch ||
+      (!historySearchComposingRef.current &&
+        historySearchValueRef.current.trim() === activeHistorySearch);
+    if (
+      initialSearchRequestIdRef.current !== undefined ||
+      loadingMoreRef.current ||
+      historyPage.complete ||
+      !isCurrentSearch()
+    ) {
+      return;
+    }
     const requestId = ++historyRequestIdRef.current;
     const skip = historyPage.nextSkip;
     loadingMoreRef.current = true;
@@ -1418,18 +1476,26 @@ export function HistoryView({
         skip,
         ...(activeHistorySearch ? { search: activeHistorySearch } : {}),
       });
-      if (requestId !== historyRequestIdRef.current || result.kind !== 'history') return;
+      if (
+        requestId !== historyRequestIdRef.current ||
+        !isCurrentSearch() ||
+        result.kind !== 'history'
+      )
+        return;
       setHistoryPage((current) => ({
         commits: appendUniqueCommits(current.commits, result.commits),
         nextSkip: skip + result.commits.length,
         complete: result.commits.length < HISTORY_PAGE_SIZE,
       }));
     } catch (cause) {
-      if (requestId === historyRequestIdRef.current) {
+      if (requestId === historyRequestIdRef.current && isCurrentSearch()) {
         reportRuntimeError(t('loadMoreHistoryFailedTitle'), cause, t('loadMoreHistoryFailed'));
       }
     } finally {
       if (requestId === historyRequestIdRef.current) {
+        if (!isCurrentSearch() && activeHistorySearch) {
+          discardedHistoryPageRequestRef.current = { search: activeHistorySearch, skip };
+        }
         loadingMoreRef.current = false;
         setLoadingMore(false);
       }
@@ -1443,6 +1509,26 @@ export function HistoryView({
     reportRuntimeError,
     t,
   ]);
+
+  useEffect(() => {
+    const discardedPage = discardedHistoryPageRequestRef.current;
+    if (!discardedPage) return;
+    if (
+      discardedPage.search !== activeHistorySearch ||
+      discardedPage.skip !== historyPage.nextSkip
+    ) {
+      discardedHistoryPageRequestRef.current = undefined;
+      return;
+    }
+    if (
+      historySearchComposingRef.current ||
+      historySearchValueRef.current.trim() !== activeHistorySearch
+    ) {
+      return;
+    }
+    discardedHistoryPageRequestRef.current = undefined;
+    settleAction(loadMoreHistory());
+  }, [activeHistorySearch, historyPage.nextSkip, historyPageRetry, loadMoreHistory]);
 
   useEffect(() => {
     const root = historyListRef.current;
@@ -1535,7 +1621,20 @@ export function HistoryView({
         aria-label={t('searchHistory')}
         aria-keyshortcuts="Meta+F"
         placeholder={t('searchHistory')}
-        onChange={(event) => setHistorySearch(event.currentTarget.value)}
+        onChange={(event) => {
+          historySearchValueRef.current = event.currentTarget.value;
+          setHistorySearch(event.currentTarget.value);
+        }}
+        onCompositionStart={() => {
+          historySearchComposingRef.current = true;
+          setHistorySearchComposing(true);
+        }}
+        onCompositionEnd={(event) => {
+          historySearchValueRef.current = event.currentTarget.value;
+          historySearchComposingRef.current = false;
+          setHistorySearch(event.currentTarget.value);
+          setHistorySearchComposing(false);
+        }}
       />
       {searchingHistory ? <LoadingIndicator className="history-search-loading" /> : null}
     </label>
@@ -1548,7 +1647,7 @@ export function HistoryView({
           ref={historyListRef}
           className="commit-list"
           style={historyListStyle}
-          aria-busy={loadingMore || graphPending}
+          aria-busy={searchingHistory || loadingMore || graphPending}
           onPointerMove={(event) => event.currentTarget.classList.remove('is-keyboard-navigating')}
         >
           {changedFileCount > 0 ? (
