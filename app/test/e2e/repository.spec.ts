@@ -177,7 +177,7 @@ describe('Repository and Branch navigation', () => {
   it('adds and initializes a repository and exposes the current Branch actions @smoke', async () => {
     await openRepository(repositoryPath, { language: 'ja', inspectDialog: true });
     await expect($('.diff-view')).toBeDisplayed();
-    await $('button[aria-label="一覧"]').click();
+    await $('button[aria-label="リポジトリ一覧"]').click();
     const currentLandingRepository = $(
       '.registered-repositories [role="option"][aria-current="true"]',
     );
@@ -186,7 +186,7 @@ describe('Repository and Branch navigation', () => {
     await $('.repository-landing-search input').click();
     await currentLandingRepository.click();
     await expect(currentLandingRepository).toBeFocused();
-    await $('button[aria-label="差分"]').click();
+    await $('button[aria-label="変更差分"]').click();
     await expect($('.diff-view')).toBeDisplayed();
     await expect($('.diff-list-footer .diff-action-bar')).toBeDisplayed();
     await expect($('.repository-view-tabs')).not.toExist();
@@ -205,7 +205,7 @@ describe('Repository and Branch navigation', () => {
     ]);
     expect(
       await $$('.titlebar-actions .titlebar-menu-button').map((button) => button.getText()),
-    ).toEqual(['履歴', '差分', '活動', '一覧', '設定']);
+    ).toEqual(['', '', '', '', '']);
     expect(
       await browser.tauri.execute(() =>
         document.querySelector('.app-header')?.getAttribute('data-tauri-drag-region'),
@@ -307,16 +307,16 @@ describe('Repository and Branch navigation', () => {
       actionButtonSize: [28, 28],
       actionButtonHorizontalGaps: [2, 2, 2, 2],
       actionLabels: 0,
-      headerBottom: 64,
+      headerBottom: 48,
       sidebarRight: 360,
-      menuButtonFontSize: '11px',
-      menuButtonGap: '4px',
-      menuButtonHeight: 52,
+      menuButtonFontSize: '14px',
+      menuButtonGap: 'normal',
+      menuButtonHeight: 32,
       menuButtonIconWidth: 18,
-      menuButtonMinWidth: '48px',
-      menuButtonPaddingLeft: '10px',
-      menuButtonPaddingTop: '6px',
-      menuButtonVertical: [52, 5.5, 6.5],
+      menuButtonMinWidth: '0px',
+      menuButtonPaddingLeft: '0px',
+      menuButtonPaddingTop: '0px',
+      menuButtonVertical: [32, 8, 8],
       paneResizerWidth: 5,
       paneSeparatorWidth: '1px',
       paneSeparatorDiffersFromContent: true,
@@ -328,7 +328,7 @@ describe('Repository and Branch navigation', () => {
     await expect($('button[aria-label="サイドバーを開く"]')).not.toHaveAttribute('title');
     await $('button[aria-label="サイドバーを開く"]').click();
     await expect($('.diff-sidebar-pane')).toBeDisplayed();
-    await expect($('button[aria-label="差分"]')).toHaveAttribute('aria-current', 'page');
+    await expect($('button[aria-label="変更差分"]')).toHaveAttribute('aria-current', 'page');
 
     const repositoryToggle = $(`.repository-toggle[data-repository-path="${repositoryPath}"]`);
     await expect(repositoryToggle).toBeDisplayed();

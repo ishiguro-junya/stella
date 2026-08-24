@@ -62,7 +62,7 @@ async function runHistoryAction(
   actionLabel: string,
   field?: { label: string; value: string },
 ): Promise<void> {
-  await $('button=履歴').click();
+  await $('button[aria-label="変更履歴"]').click();
   const commit = $(`[data-history-commit-oid="${oid}"]`);
   await commit.waitForDisplayed({ timeout: 20_000 });
   await commit.scrollIntoView();
@@ -91,7 +91,7 @@ async function runHistoryAction(
 }
 
 async function commitPendingHistoryAction(description: string): Promise<void> {
-  await $('button=差分').click();
+  await $('button[aria-label="変更差分"]').click();
   const trigger = $('.diff-action-bar .diff-action-button[aria-label="コミット"]');
   await trigger.waitForEnabled({ timeout: 20_000 });
   await trigger.click();
@@ -133,7 +133,7 @@ describe('History', () => {
     const expectedCommitCount = Number(
       (await runGit(repositoryPath, ['rev-list', '--all', '--count'])).trim(),
     );
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
@@ -238,7 +238,7 @@ describe('History', () => {
   });
 
   it('moves exactly once for every rapid History arrow-key event', async () => {
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
@@ -278,7 +278,7 @@ describe('History', () => {
   });
 
   it('keeps keyboard selection and scrolling frame-stable while commit details update', async () => {
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
@@ -375,7 +375,7 @@ describe('History', () => {
     await $('button=設定').click();
     await selectSetting('editor-line-wrapping', 'enabled');
     await $('input[name="editor-wrap-column"]').setValue('80');
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await $('.history-view .diff-surface').waitForDisplayed({ timeout: 10_000 });
 
     await browser.waitUntil(
@@ -398,7 +398,7 @@ describe('History', () => {
   });
 
   it('scrolls the commit details in the right pane', async () => {
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     const fixtureHeadCommit = $(`[data-history-commit-oid="${fixtureHeadOid}"]`);
     await fixtureHeadCommit.waitForDisplayed({ timeout: 20_000 });
     await fixtureHeadCommit.click();
@@ -481,7 +481,7 @@ describe('History', () => {
     const commitOid = (await runGit(repositoryPath, ['rev-parse', 'HEAD'])).trim();
 
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     const commit = $(`[data-history-commit-oid="${commitOid}"]`);
     await commit.waitForDisplayed({ timeout: 20_000 });
     await commit.click();
@@ -546,7 +546,7 @@ describe('History', () => {
     const commitOid = (await runGit(repositoryPath, ['rev-parse', 'HEAD'])).trim();
 
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     const commit = $(`[data-history-commit-oid="${commitOid}"]`);
     await commit.waitForDisplayed({ timeout: 20_000 });
     await commit.click();
@@ -650,7 +650,7 @@ describe('History', () => {
     ]);
     const commitOid = (await runGit(repositoryPath, ['rev-parse', 'HEAD'])).trim();
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     const commit = $(`[data-history-commit-oid="${commitOid}"]`);
     await commit.waitForDisplayed({ timeout: 20_000 });
     await commit.click();
@@ -705,7 +705,7 @@ describe('History', () => {
     await runGit(repositoryPath, ['commit', '-m', 'test: 履歴の選択行をコピーする']);
     const commitOid = (await runGit(repositoryPath, ['rev-parse', 'HEAD'])).trim();
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     const commit = $(`[data-history-commit-oid="${commitOid}"]`);
     await commit.waitForDisplayed({ timeout: 20_000 });
     await commit.click();
@@ -774,7 +774,7 @@ describe('History', () => {
     ]);
     const commitOid = (await runGit(repositoryPath, ['rev-parse', 'HEAD'])).trim();
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     const commit = $(`[data-history-commit-oid="${commitOid}"]`);
     await commit.waitForDisplayed({ timeout: 20_000 });
     await commit.click();
@@ -806,7 +806,7 @@ describe('History', () => {
     const paletteCommitOid = (await runGit(repositoryPath, ['rev-parse', 'HEAD'])).trim();
     await writeRepositoryFile(repositoryPath, 'UNCOMMITTED.md', 'Uncommitted change\n');
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await expect($('.history-view')).toBeDisplayed();
     const paletteCommit = $(`[data-history-commit-oid="${paletteCommitOid}"]`);
     await paletteCommit.waitForDisplayed({ timeout: 20_000 });
@@ -937,7 +937,7 @@ describe('History', () => {
       await runGit(repositoryPath, ['rev-parse', `${graphTargetOid}^2`])
     ).trim();
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await browser.waitUntil(
       () =>
         browser.execute(
@@ -1078,7 +1078,7 @@ describe('History', () => {
       .split('\n');
     expect(unmergedBranches).toEqual(branchNames);
 
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await browser.waitUntil(
       async () => {
         const history = await $('.commit-list').getText();
@@ -1141,7 +1141,7 @@ describe('History', () => {
     await runGit(repositoryPath, ['switch', currentBranch]);
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
     await expect($('.branch-toggle')).toHaveText(currentBranch);
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
 
     await runHistoryAction(baseOid, 'ブランチを作成', 'createBranch', '作成', {
       label: 'ブランチ名',
@@ -1270,13 +1270,13 @@ describe('History', () => {
     ).trim();
     const familyNewsOid = (await runGit(repositoryPath, ['rev-parse', 'family-news'])).trim();
     const fiftyFiftyOid = (await runGit(repositoryPath, ['rev-parse', '50-50'])).trim();
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     const multiFileCommit = $(`[data-history-commit-oid="${multiFileCommitOid}"]`);
     await multiFileCommit.waitForDisplayed({ timeout: 20_000 });
     const mainSecondParentCommit = $(`[data-history-commit-oid="${mainSecondParentOid}"]`);
     await mainSecondParentCommit.waitForDisplayed({ timeout: 20_000 });
     await expect($('.history-view')).toBeDisplayed();
-    await expect($('button[aria-label="履歴"]')).toHaveAttribute('aria-current', 'page');
+    await expect($('button[aria-label="変更履歴"]')).toHaveAttribute('aria-current', 'page');
     await expect($('.repository-toggle')).toHaveText(
       expect.stringContaining('major-league-baseball'),
     );
@@ -1880,7 +1880,7 @@ describe('History', () => {
     await expect($('.branch-toggle')).toHaveText(expect.stringContaining('main'));
     expect(await runGit(repositoryPath, ['branch', '--show-current'])).toBe('main\n');
 
-    await $('button=差分').click();
+    await $('button[aria-label="変更差分"]').click();
     await expect($('.diff-view')).toBeDisplayed();
   });
 
@@ -1895,7 +1895,7 @@ describe('History', () => {
     const commitOid = (await runGit(repositoryPath, ['rev-parse', 'HEAD'])).trim();
 
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     const commit = $(`[data-history-commit-oid="${commitOid}"]`);
     await commit.waitForDisplayed({ timeout: 20_000 });
     await commit.click();

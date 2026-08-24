@@ -32,9 +32,9 @@ describe('Activity', () => {
   });
 
   it('shows operation activity and repository analytics independently', async () => {
-    const activity = $('button[aria-label="活動"]');
-    await expect(activity).toHaveText('活動');
-    await expect($('button[aria-label="設定"]')).toHaveText('設定');
+    const activity = $('button[aria-label="アクティビティ"]');
+    await expect(activity).toHaveText('');
+    await expect($('button[aria-label="設定"]')).toHaveText('');
     await activity.waitForClickable();
     await activity.click();
     await expect($('.activity-view')).toBeDisplayed();
@@ -79,11 +79,11 @@ describe('Activity', () => {
     expect(
       await browser.execute(() =>
         getComputedStyle(
-          document.querySelector<HTMLElement>('button[aria-label="活動"]')!,
+          document.querySelector<HTMLElement>('button[aria-label="アクティビティ"]')!,
         ).getPropertyValue('box-shadow'),
       ),
     ).toBe('none');
-    await expect($('#activity-title')).toHaveText('活動');
+    await expect($('#activity-title')).toHaveText('アクティビティ');
     await expect($('#commit-activity-title')).toHaveText('リポジトリ分析');
     await expect($('#commit-activity-title')).toHaveElementClass('sr-only');
 
@@ -296,7 +296,7 @@ describe('Activity', () => {
     await expect($('#settings-title')).toHaveText('設定');
     await expect(settings).toHaveAttribute('aria-current', 'page');
     await activity.click();
-    await expect($('#activity-title')).toHaveText('活動');
+    await expect($('#activity-title')).toHaveText('アクティビティ');
     await expect(activity).toHaveAttribute('aria-current', 'page');
     await expect($('[role="separator"][aria-label="リポジトリ分析の幅"]')).toHaveAttribute(
       'aria-valuenow',
@@ -304,14 +304,14 @@ describe('Activity', () => {
     );
 
     await browser.keys(['Escape']);
-    const diff = $('button[aria-label="差分"]');
+    const diff = $('button[aria-label="変更差分"]');
     await diff.click();
     await expect($('.diff-view')).toBeDisplayed();
     await expect(activity).not.toHaveAttribute('aria-current');
     expect(
       await browser.execute(
         (selector) => document.activeElement === document.querySelector(selector),
-        'button[aria-label="差分"]',
+        'button[aria-label="変更差分"]',
       ),
     ).toBe(true);
     const diffResizer = $('[role="separator"][aria-label="差分一覧の幅"]');
@@ -320,7 +320,7 @@ describe('Activity', () => {
     await browser.keys(['ArrowRight']);
     await expect(diffResizer).toHaveAttribute('aria-valuenow', '368');
 
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await expect($('.history-view')).toBeDisplayed();
     const historyResizer = $('[role="separator"][aria-label="履歴一覧の幅"]');
     await expect(historyResizer).toHaveAttribute('aria-valuenow', '472');
@@ -332,7 +332,7 @@ describe('Activity', () => {
       'aria-valuenow',
       '598',
     );
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await expect($('.history-view')).toBeDisplayed();
     await expect($('[role="separator"][aria-label="履歴一覧の幅"]')).toHaveAttribute(
       'aria-valuenow',

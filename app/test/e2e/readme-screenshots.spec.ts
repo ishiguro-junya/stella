@@ -92,7 +92,7 @@ async function prepareDiffScreenshot(): Promise<void> {
   await $('#settings-title').waitForDisplayed({ timeout: 10_000 });
   await $('button[data-settings-category="diff"]').click();
   await selectSetting('stage-display', 'hide');
-  await $('button=差分').click();
+  await $('button[aria-label="変更差分"]').click();
   await expect($('.diff-view')).toBeDisplayed();
   await expect($('.change-groups')).toHaveElementClass('is-stage-hidden');
   await expect($('.stage-toggle')).not.toExist();
@@ -134,7 +134,7 @@ async function withReadmeRepository(
 describe('README用スクリーンショット', () => {
   it('履歴を撮影する', async function () {
     await withReadmeRepository(async (_repositoryPath, appearance) => {
-      await $('button=履歴').click();
+      await $('button[aria-label="変更履歴"]').click();
       await expect($('.history-view')).toBeDisplayed();
       const worldSeriesSelected = await browser.execute(() => {
         const row = [
@@ -178,7 +178,7 @@ read -r _ || exit 0
       const shell = $('input[name="terminal-shell"]');
       await shell.setValue(join(fixtureRoot, terminalShell));
       await browser.keys(['Enter']);
-      await $('button=差分').click();
+      await $('button[aria-label="変更差分"]').click();
 
       await prepareDiffScreenshot();
       const dodgersRoster = $(
@@ -256,7 +256,7 @@ read -r _ || exit 0
         });
       }, screenshotNow);
       await recordScreenshotActivity();
-      await $('button[aria-label="活動"]').click();
+      await $('button[aria-label="アクティビティ"]').click();
       await expect($('.activity-view')).toBeDisplayed();
       await browser.waitUntil(
         async () =>

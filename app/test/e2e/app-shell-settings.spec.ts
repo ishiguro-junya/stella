@@ -25,6 +25,25 @@ async function openSettingsCategory(category: SettingsCategory): Promise<void> {
   await expect($(`#settings-category-${category}`)).toBeDisplayed();
 }
 
+async function expectHeaderTooltip(label: string): Promise<void> {
+  const selector = `.titlebar-actions button[aria-label="${label}"]`;
+  const button = $(selector);
+  await expect(button).toHaveText('');
+  await button.moveTo();
+  await expect($('.app-tooltip')).toHaveText(label);
+  await browser.execute(
+    (target, tooltipLabel) =>
+      document
+        .querySelector<HTMLElement>(
+          `.button-tooltip-trigger[aria-label="${tooltipLabel}"], ${target}`,
+        )
+        ?.focus(),
+    selector,
+    label,
+  );
+  await expect($('.app-tooltip')).toHaveText(label);
+}
+
 describe('App shell and Settings', () => {
   beforeEach(async () => {
     await resetApp({ language: 'ja' });
@@ -53,10 +72,10 @@ describe('App shell and Settings', () => {
       ),
     );
     expect(headerButtonLabels).toHaveLength(5);
-    expect(['History', '履歴']).toContain(headerButtonLabels[0]);
-    expect(['Diff', '差分']).toContain(headerButtonLabels[1]);
-    expect(['Activity', '活動']).toContain(headerButtonLabels[2]);
-    expect(['Repository', '一覧']).toContain(headerButtonLabels[3]);
+    expect(['Diff', '変更差分']).toContain(headerButtonLabels[0]);
+    expect(['History', '変更履歴']).toContain(headerButtonLabels[1]);
+    expect(['Activity', 'アクティビティ']).toContain(headerButtonLabels[2]);
+    expect(['Repository', 'リポジトリ一覧']).toContain(headerButtonLabels[3]);
     expect(['Settings', '設定']).toContain(headerButtonLabels[4]);
     expect(
       await browser.tauri.execute(() =>
@@ -73,6 +92,15 @@ describe('App shell and Settings', () => {
       ),
     ).toBe(true);
     await expect($('.app-header')).toHaveAttribute('data-tauri-drag-region', 'deep');
+  });
+
+  it('uses icon-only navigation buttons with pointer and keyboard tooltips', async () => {
+    const labels = ['変更差分', '変更履歴', 'アクティビティ', 'リポジトリ一覧', '設定'];
+    expect(labels).toHaveLength(5);
+    for (const label of labels) {
+      // oxlint-disable-next-line no-await-in-loop -- 共有ツールチップをボタンごとに順番に検証する。
+      await expectHeaderTooltip(label);
+    }
   });
 
   it('exposes the Tauri execute API in the E2E-only build', async () => {
@@ -333,14 +361,14 @@ describe('App shell and Settings', () => {
     await expectInteractiveSelectedColors('.titlebar-menu-button[aria-current="page"]', {
       palette: 'accent',
     });
-    await expect(settings).toHaveText('Settings');
+    await expect(settings).toHaveText('');
     expect(
       await browser.execute(() =>
         [...document.querySelectorAll<HTMLButtonElement>('.titlebar-actions button')].map(
           (button) => button.innerText.trim(),
         ),
       ),
-    ).toEqual(['History', 'Diff', 'Activity', 'Repository', 'Settings']);
+    ).toEqual(['', '', '', '', '']);
     await expect($('button[aria-label="Repository"]')).toBeDisplayed();
     await expect($('.titlebar-actions button[aria-label="Diff"]')).toBeDisabled();
     await expect($('.titlebar-actions button[aria-label="History"]')).toBeDisabled();

@@ -557,7 +557,7 @@ describe('Diff', () => {
     await selectSetting('editor-line-wrapping', 'enabled');
     const wrapColumn = $('input[name="editor-wrap-column"]');
     await wrapColumn.setValue('80');
-    await $('button=差分').click();
+    await $('button[aria-label="変更差分"]').click();
 
     await browser.waitUntil(
       async () =>
@@ -600,7 +600,7 @@ describe('Diff', () => {
           ?.dispatchEvent(new FocusEvent('focusout', { bubbles: true })),
       );
     }
-    await $('button=差分').click();
+    await $('button[aria-label="変更差分"]').click();
     await writeRepositoryFile(repositoryPath, ignoredPath, 'ignored by Stella\n');
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
     await $(stageIgnoredFile).waitForExist();
@@ -618,7 +618,7 @@ describe('Diff', () => {
           .querySelector<HTMLTextAreaElement>('textarea[name="ignore-patterns"]')
           ?.dispatchEvent(new FocusEvent('focusout', { bubbles: true })),
       );
-      await $('button=差分').click();
+      await $('button[aria-label="変更差分"]').click();
       await browser.execute(() => window.dispatchEvent(new Event('focus')));
       await $(stageIgnoredFile).waitForExist({ reverse: true, timeout: 10_000 });
       expect(await runGit(repositoryPath, ['status', '--short'])).toContain(ignoredPath);
@@ -633,7 +633,7 @@ describe('Diff', () => {
           .querySelector<HTMLTextAreaElement>('textarea[name="ignore-patterns"]')
           ?.dispatchEvent(new FocusEvent('focusout', { bubbles: true })),
       );
-      await $('button=差分').click();
+      await $('button[aria-label="変更差分"]').click();
       await browser.execute(() => window.dispatchEvent(new Event('focus')));
       await $(stageIgnoredFile).waitForExist({ timeout: 10_000 });
     }
@@ -642,7 +642,7 @@ describe('Diff', () => {
   it('commits every change when Stage display is hidden', async () => {
     await $('button=設定').click();
     await selectSetting('stage-display', 'hide');
-    await $('button=差分').click();
+    await $('button[aria-label="変更差分"]').click();
     await expect($('input[aria-label^="ステージ "]')).not.toExist();
 
     const trigger = $('.diff-action-bar .diff-action-button[aria-label="コミット"]');
@@ -1040,7 +1040,7 @@ describe('Diff', () => {
     ]);
     await expect($('[role="dialog"] [data-commit-field="description"]')).not.toExist();
 
-    await $('button=履歴').click();
+    await $('button[aria-label="変更履歴"]').click();
     await expect($('.history-view')).toBeDisplayed();
     const uncommittedChanges = $('.history-working-tree-entry');
     await expect(uncommittedChanges).toBeDisplayed();
@@ -1051,7 +1051,7 @@ describe('Diff', () => {
       expect.stringContaining('--history-lane-color: var(--history-working-tree)'),
     );
     await uncommittedChanges.click();
-    await expect($('button[aria-label="差分"]')).toHaveAttribute('aria-current', 'page');
+    await expect($('button[aria-label="変更差分"]')).toHaveAttribute('aria-current', 'page');
     expect(
       await browser.execute(
         () =>
@@ -1244,7 +1244,7 @@ describe('Diff', () => {
     await $('button=設定').click();
     await selectSetting('conventional-commits', 'enabled');
     await expect($('select[name="conventional-commits"]')).toHaveValue('enabled');
-    await $('button=差分').click();
+    await $('button[aria-label="変更差分"]').click();
     const conventionalCommitTrigger = $(
       '.diff-action-bar .diff-action-button[aria-label="コミット"]',
     );
@@ -2111,7 +2111,7 @@ describe('Diff', () => {
     }
     await $('button=設定').click();
     await selectSetting('diff-layout', 'split');
-    await $('button=差分').click();
+    await $('button[aria-label="変更差分"]').click();
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
@@ -2128,7 +2128,7 @@ describe('Diff', () => {
     expectHunkLayout(splitScrollOffsetLayout, 160);
     await $('button=設定').click();
     await selectSetting('editor-line-wrapping', 'enabled');
-    await $('button=差分').click();
+    await $('button[aria-label="変更差分"]').click();
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
@@ -2143,7 +2143,7 @@ describe('Diff', () => {
     expectHunkLayout(splitWrapLayout, 0);
     await $('button=設定').click();
     await selectSetting('diff-layout', 'unified');
-    await $('button=差分').click();
+    await $('button[aria-label="変更差分"]').click();
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
@@ -2650,7 +2650,7 @@ describe('Diff', () => {
     await selectSetting('appearance', 'light');
     await selectSetting('code-font', 'menlo');
     await selectSetting('font-size', '120');
-    await $('.titlebar-actions button[aria-label="差分"]').click();
+    await $('.titlebar-actions button[aria-label="変更差分"]').click();
     await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
     const lightAppearance = await readTerminalAppearance();
     expect(lightAppearance).toBeDefined();
@@ -2664,7 +2664,7 @@ describe('Diff', () => {
     await $('.titlebar-actions button[aria-label="設定"]').click();
     await $('button[data-settings-category="appearance"]').click();
     await selectSetting('appearance', 'dark');
-    await $('.titlebar-actions button[aria-label="差分"]').click();
+    await $('.titlebar-actions button[aria-label="変更差分"]').click();
     await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
     const darkAppearance = await readTerminalAppearance();
     expect(darkAppearance).toBeDefined();

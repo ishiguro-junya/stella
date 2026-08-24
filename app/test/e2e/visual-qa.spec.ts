@@ -167,21 +167,21 @@ describe('視覚確認用スクリーンショット', () => {
       await settings.click();
       await expect($('.settings-view')).toBeDisplayed();
       await expect($('select[name="diff-layout"]')).toHaveValue('unified');
-      await $('button=Diff').click();
+      await $('button[aria-label="Diff"]').click();
       await expect($('.diff-view')).toBeDisplayed();
       await debugAt('diff-screenshot');
       await saveScreenshot(visualQaDirectory, appearance, join('diff', 'segmented-unified.png'));
 
       await settings.click();
       await selectSetting('diff-layout', 'split');
-      await $('button=Diff').click();
+      await $('button[aria-label="Diff"]').click();
       await blurActiveElement();
       await saveScreenshot(visualQaDirectory, appearance, join('diff', 'segmented-split.png'));
 
       await setLogicalWindowSize(1280, 800);
       await settings.click();
       await selectSetting('language', 'ja');
-      await $('button[aria-label="差分"]').click();
+      await $('button[aria-label="変更差分"]').click();
       await saveScreenshot(visualQaDirectory, appearance, join('diff', 'ja.png'));
     });
   });
@@ -195,7 +195,7 @@ describe('視覚確認用スクリーンショット', () => {
         const shell = $('input[name="terminal-shell"]');
         await shell.setValue(join(visualRoot, terminalShellFile));
         await browser.keys(['Enter']);
-        await $('button=Diff').click();
+        await $('button[aria-label="Diff"]').click();
 
         try {
           await browser.keys(['Meta', 'j']);
@@ -219,7 +219,7 @@ describe('視覚確認用スクリーンショット', () => {
           await $('.titlebar-actions button:last-child').click();
           await $('button[data-settings-category="terminal"]').click();
           await selectSetting('terminal-position', 'right');
-          await $('button=Diff').click();
+          await $('button[aria-label="Diff"]').click();
           await browser.waitUntil(
             () =>
               browser.execute(
@@ -247,7 +247,7 @@ describe('視覚確認用スクリーンショット', () => {
           await $('.titlebar-actions button:last-child').click();
           await $('button[data-settings-category="terminal"]').click();
           await selectSetting('terminal-position', 'bottom');
-          await $('button=Diff').click();
+          await $('button[aria-label="Diff"]').click();
           await browser.waitUntil(
             () =>
               browser.execute(
@@ -346,46 +346,68 @@ read -r _ || exit 0
   });
 
   it('履歴を視覚確認用に撮影する', async function () {
-    await withVisualRepository(async ({ currentPath }, appearance) => {
-      const mainOid = (await runGit(currentPath, ['rev-parse', 'main'])).trim();
-      await $('button=History').click();
-      await expect($('.history-view')).toBeDisplayed();
-      const mainCommit = $(`[data-history-commit-oid="${mainOid}"]`);
-      await mainCommit.waitForClickable({ timeout: 20_000 });
-      await mainCommit.click();
-      await browser.waitUntil(
-        async () =>
-          browser.execute(() =>
-            Boolean(
-              document
-                .querySelector<HTMLElement>('.diff-surface diffs-container')
-                ?.shadowRoot?.querySelector('[data-line] span'),
-            ),
-          ),
-        { timeout: 10_000, timeoutMsg: 'History syntax highlighting did not load.' },
-      );
-      await browser.waitUntil(
-        async () =>
-          browser.execute(() => {
-            const images = [
-              ...document.querySelectorAll<HTMLImageElement>(
-                '.history-view .image-diff-preview img',
+    await withVisualRepository(
+      async ({ currentPath }, appearance) => {
+        const mainOid = (await runGit(currentPath, ['rev-parse', 'main'])).trim();
+        await $('button[aria-label="History"]').click();
+        await expect($('.history-view')).toBeDisplayed();
+        const mainCommit = $(`[data-history-commit-oid="${mainOid}"]`);
+        await mainCommit.waitForClickable({ timeout: 20_000 });
+        await mainCommit.click();
+        await browser.waitUntil(
+          async () =>
+            browser.execute(() =>
+              Boolean(
+                document
+                  .querySelector<HTMLElement>('.diff-surface diffs-container')
+                  ?.shadowRoot?.querySelector('[data-line] span'),
               ),
-            ];
-            return (
-              images.filter((image) => image.alt.endsWith('assets/number-17.svg')).length === 1 &&
-              images.filter((image) => image.alt.endsWith('assets/uniform.svg')).length === 2 &&
-              images.every(
-                (image) => image.complete && image.naturalWidth > 0 && image.naturalHeight > 0,
-              )
-            );
-          }),
-        { timeout: 10_000, timeoutMsg: 'History image previews did not load.' },
-      );
-      await blurActiveElement();
-      await debugAt('history');
-      await saveScreenshot(visualQaDirectory, appearance, join('history', 'segmented.png'));
-    });
+            ),
+          { timeout: 10_000, timeoutMsg: 'History syntax highlighting did not load.' },
+        );
+        await browser.waitUntil(
+          async () =>
+            browser.execute(() => {
+              const images = [
+                ...document.querySelectorAll<HTMLImageElement>(
+                  '.history-view .image-diff-preview img',
+                ),
+              ];
+              return (
+                images.filter((image) => image.alt.endsWith('assets/number-17.svg')).length === 1 &&
+                images.filter((image) => image.alt.endsWith('assets/uniform.svg')).length === 2 &&
+                images.every(
+                  (image) => image.complete && image.naturalWidth > 0 && image.naturalHeight > 0,
+                )
+              );
+            }),
+          { timeout: 10_000, timeoutMsg: 'History image previews did not load.' },
+        );
+        await blurActiveElement();
+        await debugAt('history');
+        await saveScreenshot(visualQaDirectory, appearance, join('history', 'segmented.png'));
+      },
+      async ({ currentPath }) => {
+        const uniformPath = 'assets/uniform.svg';
+        const uniform = await readFile(join(currentPath, uniformPath), 'utf8');
+        await writeRepositoryFile(
+          currentPath,
+          'assets/number-17.svg',
+          '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#005a9c"/><rect x="92" y="45" width="22" height="110" fill="#fff"/><rect x="175" y="45" width="70" height="22" fill="#fff"/><path d="M223 67h22l-48 88h-24z" fill="#fff"/></svg>\n',
+        );
+        await writeRepositoryFile(
+          currentPath,
+          uniformPath,
+          uniform
+            .replace('#ba0021', '#005a9c')
+            .replace('Los Angeles Angels', 'Los Angeles Dodgers')
+            .replace('ANGELS', 'DODGERS'),
+        );
+        await runGit(currentPath, ['add', 'README.md', 'assets/number-17.svg', uniformPath]);
+        await runGit(currentPath, ['commit', '-m', 'test: add history image previews']);
+        await writeRepositoryFile(currentPath, 'README.md', '# Stella Visual QA\n\nWorking tree\n');
+      },
+    );
   });
 
   it('リポジトリ切替ダイアログを撮影する', async function () {
@@ -617,7 +639,7 @@ read -r _ || exit 0
   it('Tag作成ダイアログを撮影する', async function () {
     await withVisualRepository(async ({ currentPath }, appearance) => {
       const mainOid = (await runGit(currentPath, ['rev-parse', 'main'])).trim();
-      await $('button=History').click();
+      await $('button[aria-label="History"]').click();
       const mainCommit = $(`[data-history-commit-oid="${mainOid}"]`);
       await mainCommit.waitForClickable({ timeout: 20_000 });
       await mainCommit.click();

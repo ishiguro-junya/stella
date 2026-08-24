@@ -384,9 +384,9 @@ async function saveLogicalScreenshot(path: string): Promise<void> {
     const header = document.querySelector<HTMLElement>('.app-header');
     if (!header) return;
     header.style.backgroundImage = [
-      'radial-gradient(circle at 16px 32px, #ff5f57 0 7px, transparent 7.5px)',
-      'radial-gradient(circle at 39px 32px, #febc2e 0 7px, transparent 7.5px)',
-      'radial-gradient(circle at 62px 32px, #28c840 0 7px, transparent 7.5px)',
+      'radial-gradient(circle at 16px 24px, #ff5f57 0 7px, transparent 7.5px)',
+      'radial-gradient(circle at 39px 24px, #febc2e 0 7px, transparent 7.5px)',
+      'radial-gradient(circle at 62px 24px, #28c840 0 7px, transparent 7.5px)',
     ].join(', ');
   });
   await browser.pause(500);
