@@ -20,6 +20,7 @@ Trace every caller and sibling path of the code likely to change.
 Separate observations, hypotheses, and falsification until the root cause is isolated.  
 Use existing repository procedures for commands and leave ports to normal automatic selection.  
 Follow the testing workflow's visible-window permission, single-instance, ownership, and cleanup rules before launching any development or test app.  
+Apply its single-instance check only to the defined development and test apps, not to a product or distribution build of Stella.  
 Track every launcher and child app started by the current task, stop them after the reproduction attempt even when it fails, and confirm that none remain.  
 
 Do not edit tracked files.  

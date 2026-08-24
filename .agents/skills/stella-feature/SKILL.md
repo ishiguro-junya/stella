@@ -40,6 +40,7 @@ Run each required check from [testing](../../references/workflows/testing.md) on
 Do not repeat validation after collecting the required evidence.  
 Keep every validation headless unless the user explicitly authorizes showing a window in the current task; an implementation request, progress update, tool approval, or authorization from another task is not consent.  
 Before any development or test app launch, follow the single-instance, ownership, and cleanup rules in [testing](../../references/workflows/testing.md).  
+The single-instance check excludes product and distribution builds of Stella.  
 Never finish while a development or test app started by the current task is still running; return `BLOCKED` if its launcher or child app cannot be stopped and confirmed absent.  
 
 Stage, commit, push, open a pull request, or release only when the request includes that operation.  

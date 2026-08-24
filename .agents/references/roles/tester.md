@@ -23,6 +23,7 @@ Use existing automatic port discovery and native execution slots without custom 
 Keep E2E, visual regression, screenshots, and other automated or native checks headless by default.  
 Do not launch, show, or focus an application window unless the user explicitly authorizes the described visible check in the current task; an implementation request, progress update, tool approval, or authorization from another task is not consent.  
 Before launching any development or test app, follow `.agents/references/workflows/testing.md` to confirm that no other development or test app is running.  
+Apply that check only to the development and test apps defined there; a running product or distribution build of Stella is not a blocker.  
 Track every launcher and child app started by the current task, stop them after the check even when it fails, and confirm that none remain.  
 
 When security is affected, run only existing security, unit, integration, E2E, and static checks assigned by the matrix.  
