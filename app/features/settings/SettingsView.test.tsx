@@ -29,6 +29,8 @@ describe('SettingsView', () => {
       onOpenFilesAndFoldersSettings: vi.fn<SettingsViewProps['onOpenFilesAndFoldersSettings']>(),
       onIgnorePatternsChange: vi.fn<SettingsViewProps['onIgnorePatternsChange']>(),
       onToolchainModeChange: vi.fn<SettingsViewProps['onToolchainModeChange']>(),
+      onTerminalChange: vi.fn<SettingsViewProps['onTerminalChange']>(),
+      onResetAllSettings: vi.fn<SettingsViewProps['onResetAllSettings']>(async () => undefined),
     };
     const settingsProps: ComponentProps<typeof SettingsView> = {
       appearance: 'system',
@@ -45,6 +47,13 @@ describe('SettingsView', () => {
       stickyFileHeaders: false,
       editorLineWrapping: false,
       editorWrapColumn: 120,
+      terminal: {
+        position: 'bottom',
+        display: 'split',
+        shell: '/bin/zsh',
+        startupScript: '',
+        scrollback: 10000,
+      },
       repositoryBasePath: '/Users/example/Documents',
       repositoryAccessNeedsAttention: false,
       toolchainStatus: {
@@ -58,6 +67,7 @@ describe('SettingsView', () => {
         ignorePatterns: '.DS_Store\n._*\nThumbs.db\n[Dd]esktop.ini',
       },
       ...handlers,
+      onTerminalChange: handlers.onTerminalChange,
     };
     const { rerender } = render(<SettingsView {...settingsProps} />);
     const generalButton = screen.getByRole('button', { name: 'General' });
@@ -65,6 +75,7 @@ describe('SettingsView', () => {
     const appearanceButton = screen.getByRole('button', { name: 'Appearance' });
     const diffButton = screen.getByRole('button', { name: 'Diff' });
     const editorButton = screen.getByRole('button', { name: 'Editor' });
+    const terminalButton = screen.getByRole('button', { name: 'Terminal' });
     const gitButton = screen.getByRole('button', { name: 'Git' });
 
     expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
@@ -99,7 +110,19 @@ describe('SettingsView', () => {
 
     expect(
       screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
-    ).toEqual(['Language', 'Automatic Updates']);
+    ).toEqual(['Language', 'Automatic Updates', 'Reset All Settings']);
+    const resetAllSettings = screen.getByRole('button', { name: 'Reset All Settings' });
+    rerender(<SettingsView {...settingsProps} toolchainBusy />);
+    expect(screen.getByRole('button', { name: 'Reset All Settings' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Reset All Settings' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    rerender(<SettingsView {...settingsProps} />);
+    await user.click(resetAllSettings);
+    const resetDialog = screen.getByRole('alertdialog', { name: 'Reset All Settings' });
+    expect(within(resetDialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.click(within(resetDialog).getByRole('button', { name: 'Reset Settings' }));
+    expect(handlers.onResetAllSettings).toHaveBeenCalledOnce();
+    expect(resetAllSettings).toHaveFocus();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Language' }), 'ja');
     expect(handlers.onLanguageChange).toHaveBeenCalledWith('ja');
     await user.selectOptions(
@@ -225,6 +248,57 @@ describe('SettingsView', () => {
     await user.clear(wrapColumnInput);
     await user.type(wrapColumnInput, '100');
     expect(handlers.onEditorWrapColumnChange).toHaveBeenLastCalledWith(100);
+
+    await user.click(terminalButton);
+    expect(
+      screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
+    ).toEqual(['Terminal Placement', 'Terminal Display', 'Scrollback', 'Shell', 'Startup Script']);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Terminal Display' }), 'single');
+    expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      position: 'bottom',
+      display: 'single',
+      shell: '/bin/zsh',
+      startupScript: '',
+      scrollback: 10000,
+    });
+    handlers.onTerminalChange.mockClear();
+    const terminalShell = screen.getByRole('textbox', { name: 'Shell' });
+    expect(terminalShell).not.toHaveAttribute('placeholder');
+    expect(terminalShell.closest('.settings-wide-row')).not.toBeNull();
+    expect(terminalShell.closest('.settings-terminal-shell-row')).not.toBeNull();
+    await user.clear(terminalShell);
+    await user.type(terminalShell, 'relative/shell');
+    await user.tab();
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter an absolute local path.');
+    expect(settingsProps.onTerminalChange).not.toHaveBeenCalled();
+    await user.clear(terminalShell);
+    await user.tab();
+    expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      position: 'bottom',
+      display: 'split',
+      shell: '',
+      startupScript: '',
+      scrollback: 10000,
+    });
+    await user.type(terminalShell, '/bin/bash');
+    await user.keyboard('{Enter}');
+    expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      position: 'bottom',
+      display: 'split',
+      shell: '/bin/bash',
+      startupScript: '',
+      scrollback: 10000,
+    });
+    const startupScript = screen.getByRole('textbox', { name: 'Startup Script' });
+    expect(startupScript).not.toHaveAttribute('placeholder');
+    fireEvent.change(startupScript, { target: { value: 'source .envrc' } });
+    expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      position: 'bottom',
+      display: 'split',
+      shell: '/bin/zsh',
+      startupScript: 'source .envrc',
+      scrollback: 10000,
+    });
 
     await user.click(gitButton);
     expect(

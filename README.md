@@ -6,11 +6,12 @@
 
 <p align="center">ファイルの差分確認に集中できるシンプルなGitクライアント</p>
 
-![ファイル差分の画面](screenshots/dark/1180x760/diff/diff.png)
+![ファイル差分の画面](screenshots/dark/diff/diff.png)
 
 ## ✨ 機能
 
 ✅ ファイル、ハンク、行単位でファイルの差分の確認と編集ができます。  
+✅ ターミナルを最大8セッションまで開くことができます。  
 ✅ コミット、ブランチ、タグを確認し、検索できます。  
 ✅ コミット数、コントリビューター数、ブランチ数の推移を閲覧できます。  
 ✅ 言語や外観、文字サイズ、レイアウト、ステージの表示などを好みに合わせて設定できます。  
@@ -119,7 +120,6 @@ mise run dev
 ├── CONTRIBUTING.md         # 開発への参加方法
 ├── LICENSE                 # アプリのライセンス
 ├── README.md               # 製品概要と開発の入口
-├── THIRD_PARTY_NOTICES.md  # 第三者ソフトウェアのライセンス表示
 ├── Cargo.lock              # Rust依存の固定情報
 ├── Cargo.toml              # Rustワークスペースの定義
 ├── cog.toml                # コミットメッセージの検査設定
@@ -187,21 +187,20 @@ mise run dev
 
 ### 履歴の画面
 
-![履歴の画面](screenshots/dark/1180x760/history/history.png)
+![履歴の画面](screenshots/dark/history/history.png)
 
 ### 活動の画面
 
-![活動の画面](screenshots/dark/1180x760/activity/activity.png)
+![活動の画面](screenshots/dark/activity/activity.png)
 
 ### 設定の画面
 
-![設定の画面](screenshots/dark/1180x760/settings/settings.png)
+![設定の画面](screenshots/dark/settings/settings.png)
 
 ## 📚 ドキュメント
 
 - [AIエージェント向けガイドライン](https://github.com/ishiguro-junya/ai-agent-guideline/blob/main/AGENTS.md)
 - [コントリビュートガイドライン](CONTRIBUTING.md)
-- [サードパーティーに関する通知](THIRD_PARTY_NOTICES.md)
 - [プロダクト仕様](.agents/references/specifications/product.md)
 - [デザインガイドライン](.agents/references/specifications/design.md)
 - [アーキテクチャ](.agents/references/specifications/architecture.md)

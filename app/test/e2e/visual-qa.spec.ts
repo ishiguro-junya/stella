@@ -1,6 +1,6 @@
 import { $, browser, expect } from '@wdio/globals';
 import '@wdio/tauri-service';
-import { readdir } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -10,7 +10,7 @@ import {
   openRepository,
   openRepositoryFromSwitcher,
   resetApp,
-  saveScreenshotSizes,
+  saveScreenshot,
   selectSetting,
   setLogicalWindowSize,
   type ScreenshotAppearance,
@@ -28,6 +28,8 @@ import { copyE2EShowcaseRepository } from './support/showcaseRepository.js';
 
 const screenshotMode = ['scr', 'vrt'].includes(process.env.STELLA_TEST_MODE ?? '');
 const visualQaDirectory = process.env.STELLA_SCREENSHOT_OUTPUT ?? 'screenshots';
+const terminalMarkerFile = '.stella-vrt-terminal-starts';
+const terminalShellFile = '.stella-vrt-terminal-shell';
 
 async function listPngFiles(directory: string): Promise<string[]> {
   return (await readdir(directory, { recursive: true }))
@@ -77,7 +79,7 @@ async function withVisualRepository(
         { timeout: 10_000, timeoutMsg: 'Diff did not load.' },
       );
       // oxlint-disable-next-line no-await-in-loop
-      await setLogicalWindowSize(1180, 760);
+      await setLogicalWindowSize(1280, 800);
       // oxlint-disable-next-line no-await-in-loop
       await run({ currentPath, visualRoot }, appearance);
     }
@@ -108,12 +110,11 @@ async function captureTooltip(
   appearance: ScreenshotAppearance,
   expectedColors: { background: string; foreground: string },
 ): Promise<void> {
-  await setLogicalWindowSize(860, 560);
+  await setLogicalWindowSize(1280, 800);
   await browser.execute(() => {
     document.querySelector<HTMLButtonElement>('button[aria-label="Fetch"]')?.focus();
   });
   await expect($('.app-tooltip')).toBeDisplayed();
-  await setLogicalWindowSize(1180, 760);
   await browser.waitUntil(async () => {
     const placement = await readTooltipPlacement();
     return placement.centerDelta === 0 && placement.gap === 8 && placement.side === 'top';
@@ -133,7 +134,7 @@ async function captureTooltip(
     foreground: expectedColors.foreground,
   });
   await debugAt(breakpoint);
-  await saveScreenshotSizes(visualQaDirectory, appearance, join('diff', 'tooltips', 'tooltip.png'));
+  await saveScreenshot(visualQaDirectory, appearance, join('diff', 'tooltips', 'tooltip.png'));
   expect(await readTooltipPlacement()).toEqual({ centerDelta: 0, gap: 8, side: 'top' });
   await browser.keys(['Escape']);
 }
@@ -144,7 +145,7 @@ async function captureDialog(
   appearance: ScreenshotAppearance,
 ): Promise<void> {
   await debugAt(breakpoint);
-  await saveScreenshotSizes(visualQaDirectory, appearance, `${directory}.png`);
+  await saveScreenshot(visualQaDirectory, appearance, `${directory}.png`);
 }
 
 describe('視覚確認用スクリーンショット', () => {
@@ -169,24 +170,179 @@ describe('視覚確認用スクリーンショット', () => {
       await $('button=Diff').click();
       await expect($('.diff-view')).toBeDisplayed();
       await debugAt('diff-screenshot');
-      await saveScreenshotSizes(
-        visualQaDirectory,
-        appearance,
-        join('diff', 'segmented-unified.png'),
-      );
+      await saveScreenshot(visualQaDirectory, appearance, join('diff', 'segmented-unified.png'));
 
       await settings.click();
       await selectSetting('diff-layout', 'split');
       await $('button=Diff').click();
       await blurActiveElement();
-      await saveScreenshotSizes(visualQaDirectory, appearance, join('diff', 'segmented-split.png'));
+      await saveScreenshot(visualQaDirectory, appearance, join('diff', 'segmented-split.png'));
 
-      await setLogicalWindowSize(1180, 760);
+      await setLogicalWindowSize(1280, 800);
       await settings.click();
       await selectSetting('language', 'ja');
       await $('button[aria-label="差分"]').click();
-      await saveScreenshotSizes(visualQaDirectory, appearance, join('diff', 'ja.png'));
+      await saveScreenshot(visualQaDirectory, appearance, join('diff', 'ja.png'));
     });
+  });
+
+  it('差分内ターミナルを視覚確認用に撮影する', async function () {
+    await withVisualRepository(
+      async ({ visualRoot }, appearance) => {
+        await writeRepositoryFile(visualRoot, terminalMarkerFile, '');
+        await $('.titlebar-actions button:last-child').click();
+        await $('button[data-settings-category="terminal"]').click();
+        const shell = $('input[name="terminal-shell"]');
+        await shell.setValue(join(visualRoot, terminalShellFile));
+        await browser.keys(['Enter']);
+        await $('button=Diff').click();
+
+        try {
+          await browser.keys(['Meta', 'j']);
+          await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+          await $('.terminal-host .xterm').waitForDisplayed({ timeout: 20_000 });
+          await saveScreenshot(
+            visualQaDirectory,
+            appearance,
+            join('diff', 'terminal', 'single.png'),
+          );
+
+          const add = $('button[aria-label="Add terminal"]');
+          await add.click();
+          await browser.waitUntil(
+            () => browser.execute(() => document.querySelectorAll('.terminal-pane').length === 2),
+            { timeout: 20_000, timeoutMsg: 'Two terminal sessions were not displayed.' },
+          );
+          await saveScreenshot(visualQaDirectory, appearance, join('diff', 'terminal', 'two.png'));
+
+          await setLogicalWindowSize(1280, 800);
+          await $('.titlebar-actions button:last-child').click();
+          await $('button[data-settings-category="terminal"]').click();
+          await selectSetting('terminal-position', 'right');
+          await $('button=Diff').click();
+          await browser.waitUntil(
+            () =>
+              browser.execute(
+                () =>
+                  document
+                    .querySelector('.terminal-panel')
+                    ?.getAttribute('data-terminal-position') === 'right',
+              ),
+            { timeout: 20_000, timeoutMsg: 'The terminal dock did not move to the right.' },
+          );
+          await saveScreenshot(
+            visualQaDirectory,
+            appearance,
+            join('diff', 'terminal', 'right.png'),
+          );
+
+          await $('button[aria-label="Maximize terminal"]').click();
+          await saveScreenshot(
+            visualQaDirectory,
+            appearance,
+            join('diff', 'terminal', 'maximized.png'),
+          );
+          await $('button[aria-label="Minimize terminal"]').click();
+
+          await $('.titlebar-actions button:last-child').click();
+          await $('button[data-settings-category="terminal"]').click();
+          await selectSetting('terminal-position', 'bottom');
+          await $('button=Diff').click();
+          await browser.waitUntil(
+            () =>
+              browser.execute(
+                () =>
+                  document
+                    .querySelector('.terminal-panel')
+                    ?.getAttribute('data-terminal-position') === 'bottom',
+              ),
+            { timeout: 20_000, timeoutMsg: 'The terminal dock did not return to the bottom.' },
+          );
+
+          for (let index = 0; index < 6; index += 1) {
+            // oxlint-disable-next-line no-await-in-loop -- タブの更新後に次のセッションを追加する。
+            await add.click();
+          }
+          await browser.waitUntil(
+            () =>
+              browser.execute(
+                () =>
+                  document.querySelectorAll('.terminal-tab').length === 8 &&
+                  document.querySelectorAll('.terminal-host .xterm').length === 8,
+              ),
+            { timeout: 20_000, timeoutMsg: 'All terminals did not start.' },
+          );
+          expect(
+            await browser.execute(
+              () =>
+                document.querySelectorAll('.terminal-tab').length === 8 &&
+                document.querySelectorAll('.terminal-host .xterm').length === 8,
+            ),
+          ).toBe(true);
+          await browser.waitUntil(
+            async () => {
+              try {
+                return (await readFile(join(visualRoot, terminalMarkerFile), 'utf8')).length === 8;
+              } catch {
+                return false;
+              }
+            },
+            { timeout: 20_000, timeoutMsg: 'All terminal shells did not start.' },
+          );
+          await saveScreenshot(visualQaDirectory, appearance, join('diff', 'terminal', 'all.png'));
+        } finally {
+          for (;;) {
+            // oxlint-disable-next-line no-await-in-loop -- 自然終了の反映後に次のタブを操作する。
+            const currentCount = await browser.execute(
+              () => document.querySelectorAll('.terminal-tab').length,
+            );
+            if (currentCount === 0) break;
+            const selected = $('.terminal-tab[aria-selected="true"]');
+            // oxlint-disable-next-line no-await-in-loop -- 現在のセッションへ入力してテストシェルを自然終了させる。
+            await selected.click();
+            // oxlint-disable-next-line no-await-in-loop -- 選択中のxterm入力へフォーカスを移す。
+            const focused = await browser.execute(() => {
+              const tab = document.querySelector<HTMLButtonElement>(
+                '.terminal-tab[aria-selected="true"]',
+              );
+              const paneId = tab?.getAttribute('aria-controls');
+              const input = paneId
+                ? document
+                    .getElementById(paneId)
+                    ?.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')
+                : undefined;
+              input?.focus();
+              return document.activeElement === input;
+            });
+            expect(focused).toBe(true);
+            // oxlint-disable-next-line no-await-in-loop -- フォーカス済みのPTYへ終了用の改行を送る。
+            await browser.keys(['Enter']);
+            // oxlint-disable-next-line no-await-in-loop -- 自然終了によるタブ削除後に次のセッションを選ぶ。
+            await browser.waitUntil(
+              () =>
+                browser.execute(
+                  (expected) => document.querySelectorAll('.terminal-tab').length === expected,
+                  currentCount - 1,
+                ),
+              { timeout: 20_000, timeoutMsg: 'Terminal session was not removed.' },
+            );
+          }
+        }
+      },
+      async ({ visualRoot }) => {
+        await writeExecutableRepositoryFile(
+          visualRoot,
+          terminalShellFile,
+          `#!/bin/sh
+script_directory=$(dirname "$0")
+printf x >> "$script_directory/${terminalMarkerFile}"
+trap 'exit 0' TERM
+read -r _ || exit 0
+`,
+        );
+        await writeRepositoryFile(visualRoot, terminalMarkerFile, '');
+      },
+    );
   });
 
   it('履歴を視覚確認用に撮影する', async function () {
@@ -228,7 +384,7 @@ describe('視覚確認用スクリーンショット', () => {
       );
       await blurActiveElement();
       await debugAt('history');
-      await saveScreenshotSizes(visualQaDirectory, appearance, join('history', 'segmented.png'));
+      await saveScreenshot(visualQaDirectory, appearance, join('history', 'segmented.png'));
     });
   });
 
@@ -244,11 +400,7 @@ describe('視覚確認用スクリーンショット', () => {
       await $('.repository-toggle').click();
       await expect($('[role="dialog"] .switcher-list')).toBeDisplayed();
       await debugAt('repository-switcher');
-      await saveScreenshotSizes(
-        visualQaDirectory,
-        appearance,
-        join('repositories', 'switcher.png'),
-      );
+      await saveScreenshot(visualQaDirectory, appearance, join('repositories', 'switcher.png'));
     });
   });
 
@@ -259,7 +411,7 @@ describe('視覚確認用スクリーンショット', () => {
         expect.stringContaining('feature/search'),
       );
       await debugAt('branch-switcher');
-      await saveScreenshotSizes(visualQaDirectory, appearance, join('branches', 'switcher.png'));
+      await saveScreenshot(visualQaDirectory, appearance, join('branches', 'switcher.png'));
     });
   });
 
@@ -268,7 +420,7 @@ describe('視覚確認用スクリーンショット', () => {
       const settings = $('.titlebar-actions button:last-child');
       await settings.click();
       await debugAt('settings');
-      await saveScreenshotSizes(visualQaDirectory, appearance, join('settings', 'en.png'));
+      await saveScreenshot(visualQaDirectory, appearance, join('settings', 'en.png'));
       expect(
         await browser.execute(
           () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
@@ -276,7 +428,7 @@ describe('視覚確認用スクリーンショット', () => {
       ).toBe(true);
 
       await selectSetting('language', 'ja');
-      await saveScreenshotSizes(visualQaDirectory, appearance, join('settings', 'ja.png'));
+      await saveScreenshot(visualQaDirectory, appearance, join('settings', 'ja.png'));
       expect(
         await browser.execute(
           () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
@@ -323,7 +475,7 @@ describe('視覚確認用スクリーンショット', () => {
       );
       await $('.activity-chart .recharts-surface').waitForDisplayed({ timeout: 10_000 });
       await debugAt(`activity-${appearance}`);
-      await saveScreenshotSizes(visualQaDirectory, appearance, join('activity', 'en.png'));
+      await saveScreenshot(visualQaDirectory, appearance, join('activity', 'en.png'));
     });
   });
 
@@ -338,7 +490,7 @@ describe('視覚確認用スクリーンショット', () => {
       // oxlint-disable-next-line no-await-in-loop
       await debugAt(`repository-list-empty-${appearance}`);
       // oxlint-disable-next-line no-await-in-loop
-      await saveScreenshotSizes(
+      await saveScreenshot(
         visualQaDirectory,
         appearance,
         join('repositories', 'landing', 'empty.png'),
@@ -359,7 +511,7 @@ describe('視覚確認用スクリーンショット', () => {
       // oxlint-disable-next-line no-await-in-loop
       await debugAt(`add-repository-dialog-${appearance}`);
       // oxlint-disable-next-line no-await-in-loop
-      await saveScreenshotSizes(visualQaDirectory, appearance, join('repositories', 'add.png'));
+      await saveScreenshot(visualQaDirectory, appearance, join('repositories', 'add.png'));
     }
   });
 
@@ -536,18 +688,18 @@ describe('視覚確認用スクリーンショット', () => {
         // oxlint-disable-next-line no-await-in-loop
         await debugAt(`repository-list-${appearance}`);
         // oxlint-disable-next-line no-await-in-loop
-        await saveScreenshotSizes(
+        await saveScreenshot(
           visualQaDirectory,
           appearance,
           join('repositories', 'list', 'populated.png'),
         );
 
         // oxlint-disable-next-line no-await-in-loop
-        await setLogicalWindowSize(1180, 760);
+        await setLogicalWindowSize(1280, 800);
         // oxlint-disable-next-line no-await-in-loop
         await $('.registered-repositories .switcher-option').moveTo();
         // oxlint-disable-next-line no-await-in-loop
-        await saveScreenshotSizes(
+        await saveScreenshot(
           visualQaDirectory,
           appearance,
           join('repositories', 'list', 'hover.png'),
@@ -555,7 +707,7 @@ describe('視覚確認用スクリーンショット', () => {
         // oxlint-disable-next-line no-await-in-loop
         await $('.registered-repositories .switcher-action-trigger').click();
         // oxlint-disable-next-line no-await-in-loop
-        await saveScreenshotSizes(
+        await saveScreenshot(
           visualQaDirectory,
           appearance,
           join('repositories', 'list', 'selected.png'),

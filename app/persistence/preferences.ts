@@ -19,11 +19,35 @@ const STORAGE_KEY = 'stella.preferences.v1';
 const STORAGE_VERSION = 1;
 export const LEFT_PANE_MIN_WIDTH = 360;
 export const LEFT_PANE_MAX_WIDTH = 600;
+export const DIFF_LEFT_PANE_MIN_WIDTH = 300;
 export const EDITOR_WRAP_COLUMN_MIN = 40;
 export const EDITOR_WRAP_COLUMN_MAX = 400;
 export const DEFAULT_EDITOR_WRAP_COLUMN = 120;
 
 export type DiffFileListDisplay = 'nameAndPath' | 'fullPath' | 'tree';
+type TerminalPosition = 'bottom' | 'right';
+export type TerminalDisplay = 'single' | 'split';
+export type TerminalScrollback = 1000 | 5000 | 10000 | 50000;
+
+export interface TerminalPreferences {
+  position: TerminalPosition;
+  display: TerminalDisplay;
+  shell: string;
+  startupScript: string;
+  scrollback: TerminalScrollback;
+}
+
+export interface PersistedTerminalSession {
+  terminalId: string;
+}
+
+export interface PersistedRepositoryTerminal {
+  sessions: PersistedTerminalSession[];
+  selectedTerminalId: string;
+  bottomHeight: number;
+  rightWidth: number;
+  splitRatios: Record<string, number>;
+}
 
 export interface PaneWidths {
   left: number;
@@ -64,6 +88,8 @@ export interface StellaPreferences {
   repositoryHealthIssues: Record<string, RepositoryHealthIssue[]>;
   paneWidths: PaneWidthPreferences;
   commitDrafts: Record<string, CommitDraft>;
+  terminal: TerminalPreferences;
+  repositoryTerminals: Record<string, PersistedRepositoryTerminal>;
 }
 
 export const DEFAULT_PREFERENCES: StellaPreferences = {
@@ -91,6 +117,14 @@ export const DEFAULT_PREFERENCES: StellaPreferences = {
     activity: { left: 590 },
   },
   commitDrafts: {},
+  terminal: {
+    position: 'bottom',
+    display: 'split',
+    shell: '',
+    startupScript: '',
+    scrollback: 10000,
+  },
+  repositoryTerminals: {},
 };
 
 function isAppearance(value: unknown): value is Appearance {
@@ -209,6 +243,97 @@ function boundedWidth(value: unknown, fallback: number, min = 180, max = 520): n
     : fallback;
 }
 
+function isTerminalPosition(value: unknown): value is TerminalPosition {
+  return value === 'bottom' || value === 'right';
+}
+
+function isTerminalDisplay(value: unknown): value is TerminalDisplay {
+  return value === 'single' || value === 'split';
+}
+
+export function isTerminalScrollback(value: unknown): value is TerminalScrollback {
+  return value === 1000 || value === 5000 || value === 10000 || value === 50000;
+}
+
+function terminalPreferences(value: unknown): TerminalPreferences {
+  const source = isRecord(value) ? value : {};
+  const shell =
+    typeof source.shell === 'string' && source.shell.startsWith('/') ? source.shell : '';
+  return {
+    position: isTerminalPosition(source.position)
+      ? source.position
+      : DEFAULT_PREFERENCES.terminal.position,
+    display: isTerminalDisplay(source.display)
+      ? source.display
+      : source.display === 'tabs'
+        ? 'single'
+        : DEFAULT_PREFERENCES.terminal.display,
+    shell,
+    startupScript: typeof source.startupScript === 'string' ? source.startupScript : '',
+    scrollback: isTerminalScrollback(source.scrollback)
+      ? source.scrollback
+      : DEFAULT_PREFERENCES.terminal.scrollback,
+  };
+}
+
+function repositoryTerminalRecord(value: unknown): Record<string, PersistedRepositoryTerminal> {
+  if (!isRecord(value)) return {};
+  const terminalIds = new Set<string>();
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([path, candidate]) => {
+      if (!path.startsWith('/') || !isRecord(candidate) || !Array.isArray(candidate.sessions))
+        return [];
+      const repositoryTerminalIds = new Set<string>();
+      const sessions = candidate.sessions.flatMap((session): PersistedTerminalSession[] => {
+        if (
+          !isRecord(session) ||
+          typeof session.terminalId !== 'string' ||
+          !session.terminalId.trim()
+        )
+          return [];
+        if (
+          terminalIds.has(session.terminalId) ||
+          repositoryTerminalIds.has(session.terminalId) ||
+          repositoryTerminalIds.size >= 8
+        )
+          return [];
+        terminalIds.add(session.terminalId);
+        repositoryTerminalIds.add(session.terminalId);
+        return [{ terminalId: session.terminalId }];
+      });
+      if (!sessions.length) return [];
+      const selectedTerminalId =
+        typeof candidate.selectedTerminalId === 'string' &&
+        sessions.some((session) => session.terminalId === candidate.selectedTerminalId)
+          ? candidate.selectedTerminalId
+          : sessions[0]!.terminalId;
+      const candidateSplitRatios = candidate.splitRatios;
+      const splitRatios = isRecord(candidateSplitRatios)
+        ? Object.fromEntries(
+            sessions.flatMap(({ terminalId }) => {
+              const ratio = candidateSplitRatios[terminalId];
+              return typeof ratio === 'number' && Number.isFinite(ratio) && ratio > 0
+                ? [[terminalId, ratio]]
+                : [];
+            }),
+          )
+        : {};
+      return [
+        [
+          path,
+          {
+            sessions,
+            selectedTerminalId,
+            bottomHeight: boundedWidth(candidate.bottomHeight, 240, 160, 520),
+            rightWidth: boundedWidth(candidate.rightWidth, 420, 320, 640),
+            splitRatios,
+          },
+        ],
+      ];
+    }),
+  );
+}
+
 export function normalizeEditorWrapColumn(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.min(EDITOR_WRAP_COLUMN_MAX, Math.max(EDITOR_WRAP_COLUMN_MIN, Math.round(value)))
@@ -287,7 +412,7 @@ export function readPreferences(): StellaPreferences {
           left: boundedWidth(
             diffPaneWidths.left ?? sharedLeftPaneWidth,
             DEFAULT_PREFERENCES.paneWidths.diff.left,
-            LEFT_PANE_MIN_WIDTH,
+            diffPaneWidths.left === undefined ? LEFT_PANE_MIN_WIDTH : DIFF_LEFT_PANE_MIN_WIDTH,
             LEFT_PANE_MAX_WIDTH,
           ),
           right: boundedWidth(
@@ -313,6 +438,8 @@ export function readPreferences(): StellaPreferences {
         },
       },
       commitDrafts: commitDraftRecord(value.commitDrafts),
+      terminal: terminalPreferences(value.terminal),
+      repositoryTerminals: repositoryTerminalRecord(value.repositoryTerminals),
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -321,7 +448,10 @@ export function readPreferences(): StellaPreferences {
 
 export function writePreferences(preferences: StellaPreferences): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...preferences, terminal: terminalPreferences(preferences.terminal) }),
+    );
   } catch {
     // `localStorage`が満杯または利用不能でもGit操作は妨げない。
   }
@@ -361,6 +491,7 @@ export function replaceRepositoryPath(oldPath: string, newPath: string): StellaP
     const repositoryNames = { ...current.repositoryNames };
     const repositoryHealthIssues = { ...current.repositoryHealthIssues };
     const commitDrafts = { ...current.commitDrafts };
+    const repositoryTerminals = { ...current.repositoryTerminals };
     if (repositoryNames[oldPath] !== undefined) {
       repositoryNames[newPath] = repositoryNames[oldPath];
       delete repositoryNames[oldPath];
@@ -373,6 +504,10 @@ export function replaceRepositoryPath(oldPath: string, newPath: string): StellaP
       commitDrafts[newPath] = commitDrafts[oldPath];
       delete commitDrafts[oldPath];
     }
+    if (repositoryTerminals[oldPath] !== undefined) {
+      repositoryTerminals[newPath] = repositoryTerminals[oldPath];
+      delete repositoryTerminals[oldPath];
+    }
     return {
       ...current,
       registeredRepoPaths: current.registeredRepoPaths.map((path) =>
@@ -382,6 +517,7 @@ export function replaceRepositoryPath(oldPath: string, newPath: string): StellaP
       repositoryNames,
       repositoryHealthIssues,
       commitDrafts,
+      repositoryTerminals,
     };
   });
 }
@@ -391,15 +527,18 @@ export function forgetRepositoryPath(path: string): StellaPreferences {
     const repositoryNames = { ...current.repositoryNames };
     const repositoryHealthIssues = { ...current.repositoryHealthIssues };
     const commitDrafts = { ...current.commitDrafts };
+    const repositoryTerminals = { ...current.repositoryTerminals };
     delete repositoryNames[path];
     delete repositoryHealthIssues[path];
     delete commitDrafts[path];
+    delete repositoryTerminals[path];
     const preferences: StellaPreferences = {
       ...current,
       registeredRepoPaths: current.registeredRepoPaths.filter((candidate) => candidate !== path),
       repositoryNames,
       repositoryHealthIssues,
       commitDrafts,
+      repositoryTerminals,
     };
     if (preferences.lastSelectedRepoPath === path) delete preferences.lastSelectedRepoPath;
     return preferences;

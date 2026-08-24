@@ -193,7 +193,7 @@ export function Dialog({
               type="button"
               className="dialog-close-button"
               aria-label={t('closeDialog')}
-              tooltip={t('closeDialog')}
+              tooltip={dismissible ? t('closeDialog') : undefined}
               disabled={!dismissible}
               onClick={onDismiss}
             >
@@ -219,7 +219,7 @@ export function Dialog({
               type="button"
               className="dialog-close-button"
               aria-label={t('closeDialog')}
-              tooltip={t('closeDialog')}
+              tooltip={dismissible ? t('closeDialog') : undefined}
               disabled={!dismissible}
               onClick={onDismiss}
             >

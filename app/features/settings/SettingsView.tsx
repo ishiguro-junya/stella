@@ -6,10 +6,12 @@ import {
   Palette,
   Settings as SettingsIcon,
   ShieldCheck,
+  SquareTerminal,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { Button } from '../../ui/Button';
+import { Dialog, DialogBody, DialogFooter, DialogHeader } from '../../ui/Dialog';
 import { DirectoryInput } from '../../ui/DirectoryInput';
 import { Input } from '../../ui/Input';
 import { LoadingIndicator } from '../../ui/LoadingIndicator';
@@ -20,8 +22,10 @@ import { useI18n, type Language } from '../../i18n/i18n';
 import {
   EDITOR_WRAP_COLUMN_MAX,
   EDITOR_WRAP_COLUMN_MIN,
+  isTerminalScrollback,
   normalizeEditorWrapColumn,
   type DiffFileListDisplay,
+  type TerminalPreferences,
 } from '../../persistence/preferences';
 import { APPEARANCE_OPTIONS, type Appearance } from '../../theme/appearance';
 import {
@@ -55,6 +59,7 @@ export interface SettingsViewProps {
   stickyFileHeaders: boolean;
   editorLineWrapping: boolean;
   editorWrapColumn: number;
+  terminal: TerminalPreferences;
   toolchainStatus?: ToolchainStatus;
   toolchainBusy?: boolean;
   onAppearanceChange: (appearance: Appearance) => void;
@@ -74,12 +79,21 @@ export interface SettingsViewProps {
   onStickyFileHeadersChange: (sticky: boolean) => void;
   onEditorLineWrappingChange: (enabled: boolean) => void;
   onEditorWrapColumnChange: (column: number) => void;
+  onTerminalChange: (terminal: TerminalPreferences) => void;
   onResetPaneWidths: () => void;
   onIgnorePatternsChange: (patterns: string) => void;
   onToolchainModeChange: (mode: ToolchainMode) => void;
+  onResetAllSettings: () => Promise<void>;
 }
 
-type SettingsCategory = 'general' | 'permissions' | 'appearance' | 'diff' | 'editor' | 'git';
+type SettingsCategory =
+  | 'general'
+  | 'permissions'
+  | 'appearance'
+  | 'diff'
+  | 'editor'
+  | 'terminal'
+  | 'git';
 
 function isLanguage(value: string): value is Language {
   return value === 'ja' || value === 'en';
@@ -118,6 +132,7 @@ export function SettingsView({
   stickyFileHeaders,
   editorLineWrapping,
   editorWrapColumn,
+  terminal,
   toolchainStatus,
   toolchainBusy = false,
   onAppearanceChange,
@@ -137,25 +152,32 @@ export function SettingsView({
   onStickyFileHeadersChange,
   onEditorLineWrappingChange,
   onEditorWrapColumnChange,
+  onTerminalChange,
   onResetPaneWidths,
   onIgnorePatternsChange,
   onToolchainModeChange,
+  onResetAllSettings,
 }: SettingsViewProps) {
   const { t } = useI18n();
   const categoryButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [category, setCategory] = useState<SettingsCategory>('general');
   const [wrapColumnDraft, setWrapColumnDraft] = useState(String(editorWrapColumn));
+  const [terminalShellDraft, setTerminalShellDraft] = useState(terminal.shell);
+  const [terminalShellError, setTerminalShellError] = useState(false);
   const [repositoryBasePathDraft, setRepositoryBasePathDraft] = useState(repositoryBasePath);
   const [repositoryBasePathError, setRepositoryBasePathError] = useState(false);
   const [ignorePatternsDraft, setIgnorePatternsDraft] = useState(
     toolchainStatus?.ignorePatterns ?? '',
   );
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const categories = [
     { id: 'general', label: t('settingsCategoryGeneral'), Icon: SettingsIcon },
     { id: 'permissions', label: t('settingsCategoryPermissions'), Icon: ShieldCheck },
     { id: 'appearance', label: t('settingsCategoryAppearance'), Icon: Palette },
     { id: 'diff', label: t('settingsCategoryDiff'), Icon: FileDiff },
     { id: 'editor', label: t('settingsCategoryEditor'), Icon: Code2 },
+    { id: 'terminal', label: t('settingsCategoryTerminal'), Icon: SquareTerminal },
     { id: 'git', label: t('settingsCategoryGit'), Icon: GitBranch },
   ] as const;
   const toolchainModeLabel = (mode: ToolchainMode): string =>
@@ -163,6 +185,10 @@ export function SettingsView({
 
   useEffect(() => categoryButtonRefs.current[0]?.focus(), []);
   useEffect(() => setWrapColumnDraft(String(editorWrapColumn)), [editorWrapColumn]);
+  useEffect(() => {
+    setTerminalShellDraft(terminal.shell);
+    setTerminalShellError(false);
+  }, [terminal.shell]);
   useEffect(() => {
     setRepositoryBasePathDraft(repositoryBasePath);
     setRepositoryBasePathError(false);
@@ -177,6 +203,23 @@ export function SettingsView({
       : editorWrapColumn;
     setWrapColumnDraft(String(value));
     onEditorWrapColumnChange(value);
+  };
+
+  const commitTerminalShell = (draft = terminalShellDraft): void => {
+    const shell = draft.trim();
+    if (!shell) {
+      setTerminalShellDraft('');
+      setTerminalShellError(false);
+      onTerminalChange({ ...terminal, shell: '' });
+      return;
+    }
+    if (!isAbsoluteLocalPath(shell)) {
+      setTerminalShellError(true);
+      return;
+    }
+    setTerminalShellDraft(shell);
+    setTerminalShellError(false);
+    onTerminalChange({ ...terminal, shell });
   };
 
   const commitRepositoryBasePath = (draft = repositoryBasePathDraft): void => {
@@ -303,6 +346,26 @@ export function SettingsView({
                   <option value="enabled">{t('automaticUpdateChecksEnabled')}</option>
                   <option value="disabled">{t('automaticUpdateChecksDisabled')}</option>
                 </SelectControl>
+              </section>
+              <section
+                className="settings-row settings-danger-row"
+                aria-labelledby="reset-all-settings-title"
+              >
+                <div className="settings-row-copy">
+                  <h3 id="reset-all-settings-title">{t('resetAllSettingsTitle')}</h3>
+                  <p id="reset-all-settings-description">{t('resetAllSettingsDescription')}</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="dangerQuiet"
+                  aria-describedby="reset-all-settings-description"
+                  disabled={toolchainBusy}
+                  onClick={() => {
+                    if (!toolchainBusy) setResetDialogOpen(true);
+                  }}
+                >
+                  {t('resetAllSettings')}
+                </Button>
               </section>
             </div>
           </section>
@@ -746,6 +809,148 @@ export function SettingsView({
           </section>
 
           <section
+            id="settings-category-terminal"
+            className="settings-category-panel"
+            aria-labelledby="settings-category-terminal-title"
+            hidden={category !== 'terminal'}
+          >
+            <h2 id="settings-category-terminal-title" className="settings-category-heading">
+              {t('settingsCategoryTerminal')}
+            </h2>
+            <div className="settings-panel">
+              <section className="settings-row" aria-labelledby="terminal-position-title">
+                <div className="settings-row-copy">
+                  <h3 id="terminal-position-title">{t('terminalPositionTitle')}</h3>
+                  <p id="terminal-position-description">{t('terminalPositionDescription')}</p>
+                </div>
+                <SelectControl
+                  className="settings-select"
+                  name="terminal-position"
+                  value={terminal.position}
+                  aria-labelledby="terminal-position-title"
+                  aria-describedby="terminal-position-description"
+                  onChange={(event) =>
+                    onTerminalChange({
+                      ...terminal,
+                      position: event.currentTarget.value === 'right' ? 'right' : 'bottom',
+                    })
+                  }
+                >
+                  <option value="bottom">{t('terminalPositionBottom')}</option>
+                  <option value="right">{t('terminalPositionRight')}</option>
+                </SelectControl>
+              </section>
+              <section className="settings-row" aria-labelledby="terminal-display-title">
+                <div className="settings-row-copy">
+                  <h3 id="terminal-display-title">{t('terminalDisplayTitle')}</h3>
+                  <p id="terminal-display-description">{t('terminalDisplayDescription')}</p>
+                </div>
+                <SelectControl
+                  className="settings-select"
+                  name="terminal-display"
+                  value={terminal.display}
+                  aria-labelledby="terminal-display-title"
+                  aria-describedby="terminal-display-description"
+                  onChange={(event) =>
+                    onTerminalChange({
+                      ...terminal,
+                      display: event.currentTarget.value === 'single' ? 'single' : 'split',
+                    })
+                  }
+                >
+                  <option value="single">{t('terminalDisplaySingle')}</option>
+                  <option value="split">{t('terminalDisplaySplit')}</option>
+                </SelectControl>
+              </section>
+              <section className="settings-row" aria-labelledby="terminal-scrollback-title">
+                <div className="settings-row-copy">
+                  <h3 id="terminal-scrollback-title">{t('terminalScrollbackTitle')}</h3>
+                  <p id="terminal-scrollback-description">{t('terminalScrollbackDescription')}</p>
+                </div>
+                <SelectControl
+                  className="settings-select"
+                  name="terminal-scrollback"
+                  value={terminal.scrollback}
+                  aria-labelledby="terminal-scrollback-title"
+                  aria-describedby="terminal-scrollback-description"
+                  onChange={(event) => {
+                    const scrollback = Number(event.currentTarget.value);
+                    if (isTerminalScrollback(scrollback))
+                      onTerminalChange({ ...terminal, scrollback });
+                  }}
+                >
+                  {[1000, 5000, 10000, 50000].map((lines) => (
+                    <option key={lines} value={lines}>
+                      {t('terminalLines', { count: lines })}
+                    </option>
+                  ))}
+                </SelectControl>
+              </section>
+              <section
+                className="settings-row settings-wide-row settings-terminal-shell-row"
+                aria-labelledby="terminal-shell-title"
+              >
+                <div className="settings-row-copy">
+                  <h3 id="terminal-shell-title">{t('terminalShellTitle')}</h3>
+                  <p id="terminal-shell-description">{t('terminalShellDescription')}</p>
+                </div>
+                <div className="settings-path-control">
+                  <Input
+                    className="settings-path-input"
+                    name="terminal-shell"
+                    value={terminalShellDraft}
+                    aria-labelledby="terminal-shell-title"
+                    aria-describedby={
+                      terminalShellError
+                        ? 'terminal-shell-description terminal-shell-error'
+                        : 'terminal-shell-description'
+                    }
+                    aria-invalid={terminalShellError || undefined}
+                    autoComplete="off"
+                    onChange={(event) => {
+                      setTerminalShellDraft(event.currentTarget.value);
+                      setTerminalShellError(false);
+                    }}
+                    onBlur={(event) => commitTerminalShell(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur();
+                    }}
+                  />
+                  {terminalShellError ? (
+                    <small id="terminal-shell-error" className="field-error" role="alert">
+                      {t('invalidRepositoryPath')}
+                    </small>
+                  ) : null}
+                </div>
+              </section>
+              <section
+                className="settings-row settings-wide-row settings-terminal-startup-script-row"
+                aria-labelledby="terminal-startup-script-title"
+              >
+                <div className="settings-row-copy">
+                  <h3 id="terminal-startup-script-title">{t('terminalStartupScriptTitle')}</h3>
+                  <p id="terminal-startup-script-description">
+                    {t('terminalStartupScriptDescription')}
+                  </p>
+                </div>
+                <textarea
+                  className="settings-terminal-startup-script"
+                  name="terminal-startup-script"
+                  value={terminal.startupScript}
+                  aria-labelledby="terminal-startup-script-title"
+                  aria-describedby="terminal-startup-script-description"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  onChange={(event) =>
+                    onTerminalChange({ ...terminal, startupScript: event.currentTarget.value })
+                  }
+                />
+              </section>
+            </div>
+          </section>
+
+          <section
             id="settings-category-git"
             className="settings-category-panel"
             aria-labelledby="settings-category-git-title"
@@ -862,6 +1067,48 @@ export function SettingsView({
           </section>
         </div>
       </div>
+      {resetDialogOpen ? (
+        <Dialog
+          labelledBy="reset-all-settings-dialog-title"
+          describedBy="reset-all-settings-dialog-description"
+          dismissible={!resetting}
+          onDismiss={() => {
+            if (!resetting) setResetDialogOpen(false);
+          }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (resetting || toolchainBusy) return;
+            setResetting(true);
+            void onResetAllSettings()
+              .catch(() => undefined)
+              .finally(() => {
+                setResetting(false);
+                setResetDialogOpen(false);
+              });
+          }}
+        >
+          <DialogHeader
+            titleId="reset-all-settings-dialog-title"
+            title={t('resetAllSettingsTitle')}
+            descriptionId="reset-all-settings-dialog-description"
+            description={t('resetAllSettingsConfirm')}
+          />
+          <DialogBody />
+          <DialogFooter>
+            <Button
+              type="button"
+              data-dialog-initial-focus
+              disabled={resetting}
+              onClick={() => setResetDialogOpen(false)}
+            >
+              {t('cancel')}
+            </Button>
+            <Button type="submit" variant="danger" disabled={resetting || toolchainBusy}>
+              {t('resetSettings')}
+            </Button>
+          </DialogFooter>
+        </Dialog>
+      ) : null}
     </main>
   );
 }

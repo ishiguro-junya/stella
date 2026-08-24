@@ -9,9 +9,8 @@ import {
   expectHistoryCommitLayout,
   openRepository,
   resetApp,
-  saveLogicalScreenshot,
+  saveScreenshot,
   selectSetting,
-  setLogicalWindowSize,
 } from './support/app.js';
 import {
   createFixtureDirectory,
@@ -637,19 +636,6 @@ describe('History', () => {
         };
       }),
     ).toEqual({ detailFits: true, largeHasSurface: false });
-    await setLogicalWindowSize(860, 560);
-    await expectHistoryCommitLayout(860, 560);
-    expect(
-      await browser.execute(() => {
-        const detail = document.querySelector<HTMLElement>('.commit-detail-pane');
-        return {
-          detailFits: detail ? detail.scrollWidth <= detail.clientWidth : false,
-          viewportFits:
-            document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-        };
-      }),
-    ).toEqual({ detailFits: true, viewportFits: true });
-    await setLogicalWindowSize(1180, 760);
   });
 
   it('separates a commit body from the subject as secondary text', async () => {
@@ -705,11 +691,7 @@ describe('History', () => {
     });
 
     if (visualQaDirectory) {
-      await saveLogicalScreenshot(
-        join(visualQaDirectory, 'history', 'commit-body-1180x760.png'),
-        1180,
-        760,
-      );
+      await saveScreenshot(visualQaDirectory, 'dark', join('history', 'commit-body.png'));
     }
   });
 
@@ -892,11 +874,7 @@ describe('History', () => {
       await browser.execute(() => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       });
-      await saveLogicalScreenshot(
-        join(visualQaDirectory, 'history', 'graph-and-branch-dark-1180x760.png'),
-        1180,
-        760,
-      );
+      await saveScreenshot(visualQaDirectory, 'dark', join('history', 'graph-and-branch.png'));
     }
 
     const lightHistoryColors = await browser.execute(async () => {
@@ -938,11 +916,7 @@ describe('History', () => {
     );
     expect(lightHistoryColors?.selectedCommitNode).not.toBe(lightHistoryColors?.workingTreeEdge);
     if (visualQaDirectory) {
-      await saveLogicalScreenshot(
-        join(visualQaDirectory, 'history', 'graph-and-branch-light-1180x760.png'),
-        1180,
-        760,
-      );
+      await saveScreenshot(visualQaDirectory, 'light', join('history', 'graph-and-branch.png'));
     }
   });
 
@@ -1617,23 +1591,23 @@ describe('History', () => {
         return {
           footerHeight: footerRect.height,
           insideFooter: inputRect.top >= footerRect.top && inputRect.bottom <= footerRect.bottom,
-          leftGap: inputRect.left - footerRect.left,
+          iconLeftGap: icon.getBoundingClientRect().left - footerRect.left,
           rightGap: footerRect.right - inputRect.right,
           sidebarToggleCount: footer.querySelectorAll('.sidebar-toggle-button').length,
-          iconInset: icon.getBoundingClientRect().left - inputRect.left,
-          inputHeight: inputRect.height,
+          iconGap: inputRect.left - icon.getBoundingClientRect().right,
+          inputFillsFooter: Math.abs(inputRect.height - footerRect.height) <= 1,
           inputPaddingLeft: getComputedStyle(input).paddingLeft,
         };
       }),
     ).toEqual({
       footerHeight: 38,
       insideFooter: true,
-      leftGap: 6,
-      rightGap: 6,
+      iconLeftGap: 12,
+      rightGap: 12,
       sidebarToggleCount: 0,
-      iconInset: 10,
-      inputHeight: 24,
-      inputPaddingLeft: '28px',
+      iconGap: 6,
+      inputFillsFooter: true,
+      inputPaddingLeft: '0px',
     });
     await historySearch.setValue('50本塁打');
     await expect($('.commit-list')).toHaveText(
@@ -1817,7 +1791,6 @@ describe('History', () => {
     const historyActionsDialog = $('[role="dialog"][aria-labelledby="history-createTag-title"]');
     await expect(historyActionsDialog).toBeDisplayed();
     await debugAt('history-tag-dialog');
-    await setLogicalWindowSize(860, 560);
     const createTagHelp = historyActionsDialog.$('#create-tag-help');
     await expect(createTagHelp).toHaveText(
       '軽量タグをローカルに作成します。\nリモートへはプッシュしません。',
@@ -1846,11 +1819,8 @@ describe('History', () => {
     await expect(historyActionsDialog).not.toExist();
     await tagConfirmation.$('button=作成').click();
     await expect(tagConfirmation).not.toExist();
-    await setLogicalWindowSize(1180, 760);
     await expect($(`.ref-chip.tag[aria-label="タグ ${tagName}"]`)).toHaveText(tagName);
-    await expectHistoryCommitLayout(1180, 760);
-    await expectHistoryCommitLayout(860, 560);
-    await setLogicalWindowSize(1180, 760);
+    await expectHistoryCommitLayout(1280, 800);
     expect(await runGit(repositoryPath, ['rev-parse', `refs/tags/${tagName}`])).toMatch(
       /^[0-9a-f]{40}\n$/u,
     );

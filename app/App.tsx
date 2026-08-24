@@ -20,6 +20,7 @@ import {
   Settings as SettingsIcon,
 } from 'lucide-react';
 import { documentDir } from '@tauri-apps/api/path';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import { Button } from './ui/Button';
@@ -66,10 +67,19 @@ import {
   isRepositoryDirectoryName,
 } from './domain/repositoryLocation';
 import { DiffView } from './features/diff/DiffView';
+import { createTerminalState, resetTerminalDimensions } from './features/terminal/terminalSession';
+import {
+  discardTerminalRuntimes,
+  hasRunningTerminals,
+  hasRunningTerminalsForRepository,
+  stopRunningTerminals,
+  stopTerminalsForRepository,
+} from './features/terminal/TerminalPanel';
 import type { UnsavedChangesHandle, UnsavedRelocationDraft } from './domain/unsavedChanges';
 import { mergeActivityEntries } from './features/activity/activityPersistence';
 import { HistoryView } from './features/history/HistoryView';
 import { SettingsView } from './features/settings/SettingsView';
+import { exitApplication, listenForNativeExitRequest } from './features/window/nativeExit';
 import { listenForOpenSettings } from './features/settings/settingsMenu';
 import { openFilesAndFoldersSystemSettings } from './features/settings/systemSettings';
 import {
@@ -87,6 +97,7 @@ import {
 } from './features/repositories/repositoryLogoLoader';
 import {
   applyDocumentLanguage,
+  detectLanguage,
   I18nProvider,
   translate,
   useI18n,
@@ -122,6 +133,8 @@ import {
   updatePreferences,
   type DiffFileListDisplay,
   type PaneWidthPreferences,
+  type PersistedRepositoryTerminal,
+  type TerminalPreferences,
 } from './persistence/preferences';
 import {
   AppearanceProvider,
@@ -483,6 +496,16 @@ export function App({
   const [activityReady, setActivityReady] = useState(false);
   const [cloneToStart, setCloneToStart] = useState<PendingClone>();
   const [paneWidths, setPaneWidths] = useState<PaneWidthPreferences>(initialPreferences.paneWidths);
+  const [terminalPreferences, setTerminalPreferences] = useState<TerminalPreferences>(
+    initialPreferences.terminal,
+  );
+  const [repositoryTerminals, setRepositoryTerminals] = useState<
+    Record<string, PersistedRepositoryTerminal>
+  >(initialPreferences.repositoryTerminals);
+  const repositoryTerminalsRef = useRef(repositoryTerminals);
+  repositoryTerminalsRef.current = repositoryTerminals;
+  const [terminalOpenPaths, setTerminalOpenPaths] = useState<Record<string, boolean>>({});
+  const [terminalMaximizedPaths, setTerminalMaximizedPaths] = useState<Record<string, boolean>>({});
   const [registeredPaths, setRegisteredPaths] = useState(initialPreferences.registeredRepoPaths);
   const [repositoryNames, setRepositoryNames] = useState(initialPreferences.repositoryNames);
   const [repositoryHealthIssues, setRepositoryHealthIssues] = useState(
@@ -503,6 +526,8 @@ export function App({
   const [pendingOperationAction, setPendingOperationAction] = useState<GuardedOperationAction>();
   const [pendingUnsavedAction, setPendingUnsavedAction] = useState<WorkspaceAction>();
   const [pendingWindowClose, setPendingWindowClose] = useState(false);
+  const [pendingTerminalClose, setPendingTerminalClose] = useState(false);
+  const nativeExitRequestedRef = useRef(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo>();
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [pendingUpdateInstall, setPendingUpdateInstall] = useState(false);
@@ -526,6 +551,7 @@ export function App({
   const unsavedDirtyRef = useRef(false);
   const workspaceRef = useRef(workspace);
   const pageRef = useRef(page);
+  const workspaceViewRef = useRef<WorkspaceView>(view);
   const pollingRef = useRef(false);
   const pendingPollingRef = useRef(false);
   const requestNavigationRef = useRef<(navigation: PendingNavigation) => void>(() => undefined);
@@ -596,6 +622,7 @@ export function App({
     ? (registeredRepositories.find((candidate) => candidate.path === repo.path)?.name ?? repo.name)
     : undefined;
   pageRef.current = page;
+  workspaceViewRef.current = workspaceViewTransition ?? view;
   const handleUnsavedDirtyChange = useCallback((dirty: boolean): void => {
     unsavedDirtyRef.current = dirty;
   }, []);
@@ -729,11 +756,32 @@ export function App({
     [showError, t],
   );
 
+  const stopRepositoryTerminals = useCallback(
+    async (repoId: string): Promise<boolean> => {
+      if (!hasRunningTerminalsForRepository(repoId)) return true;
+      try {
+        await stopTerminalsForRepository(repoId);
+        return true;
+      } catch (cause) {
+        showError(t('runningTerminalsTitle'), cause, t('terminalCloseFailed'));
+        return false;
+      }
+    },
+    [showError, t],
+  );
+
   const disconnectRepository = useCallback(
-    async (candidate: RepoSnapshot): Promise<void> => {
+    async (candidate: RepoSnapshot, terminalTerminationConfirmed = false): Promise<boolean> => {
       if (candidate.operation.kind !== 'none') {
         setUnavailableRepoPath(candidate.path);
-        return;
+        return false;
+      }
+      if (hasRunningTerminalsForRepository(candidate.repoId)) {
+        if (!terminalTerminationConfirmed) {
+          setUnavailableRepoPath(candidate.path);
+          return false;
+        }
+        if (!(await stopRepositoryTerminals(candidate.repoId))) return false;
       }
       await adapter.detach?.(candidate.repoId);
       setWorkspace((current) => {
@@ -746,8 +794,9 @@ export function App({
           ...(selectedRepoId ? { selectedRepoId } : {}),
         };
       });
+      return true;
     },
-    [adapter],
+    [adapter, stopRepositoryTerminals],
   );
 
   const inspectRepositoryPath = useCallback(
@@ -818,8 +867,9 @@ export function App({
     let unlisten: (() => void) | undefined;
     void getCurrentWindow()
       .onCloseRequested((event) => {
-        if (!unsavedDirtyRef.current) return;
+        if (!unsavedDirtyRef.current && !hasRunningTerminals()) return;
         event.preventDefault();
+        setPendingTerminalClose(hasRunningTerminals());
         setPendingWindowClose(true);
       })
       .then((listener) => {
@@ -831,6 +881,31 @@ export function App({
       unlisten?.();
     };
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void listenForNativeExitRequest(() => {
+      if (!unsavedDirtyRef.current && !hasRunningTerminals()) {
+        void exitApplication().catch((cause: unknown) =>
+          showError(t('closeWindowFailedTitle'), cause, t('closeWindowFailed')),
+        );
+        return;
+      }
+      nativeExitRequestedRef.current = true;
+      setPendingTerminalClose(hasRunningTerminals());
+      setPendingWindowClose(true);
+    })
+      .then((dispose) => {
+        if (alive) unlisten = dispose;
+        else dispose();
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [showError, t]);
 
   useEffect(() => {
     if (!toolchainAdapter) return () => undefined;
@@ -878,12 +953,70 @@ export function App({
     [showError, t, toolchainAdapter, toolchainBusy],
   );
 
+  const resetAllSettings = useCallback(async (): Promise<void> => {
+    if (toolchainBusy) return;
+    if (toolchainAdapter?.reset) {
+      setToolchainBusy(true);
+      try {
+        setToolchainStatus(await toolchainAdapter.reset());
+      } catch (cause) {
+        showError(t('toolchainTitle'), cause, t('toolchainChangeFailed'));
+        throw cause;
+      } finally {
+        setToolchainBusy(false);
+      }
+    }
+    setAppearance(DEFAULT_PREFERENCES.appearance);
+    setLanguage(detectLanguage());
+    setFontSize(DEFAULT_PREFERENCES.fontSize);
+    setUiFont(DEFAULT_PREFERENCES.uiFont);
+    setCodeFont(DEFAULT_PREFERENCES.codeFont);
+    setAutomaticUpdateChecks(DEFAULT_PREFERENCES.automaticUpdateChecks);
+    setDiffStyle(DEFAULT_PREFERENCES.diffStyle);
+    setImagePreviewLayout(DEFAULT_PREFERENCES.imagePreviewLayout);
+    setSplitStageView(DEFAULT_PREFERENCES.splitStageView);
+    setDiffFileListDisplay(DEFAULT_PREFERENCES.diffFileListDisplay);
+    setUseConventionalCommits(DEFAULT_PREFERENCES.useConventionalCommits);
+    setStickyFileHeaders(DEFAULT_PREFERENCES.stickyFileHeaders);
+    setEditorLineWrapping(DEFAULT_PREFERENCES.editorLineWrapping);
+    setEditorWrapColumn(DEFAULT_PREFERENCES.editorWrapColumn);
+    setRepositoryBasePath('');
+    updatePreferences((current) => {
+      const next = { ...current };
+      delete next.repositoryBasePath;
+      return next;
+    });
+    setPaneWidths(DEFAULT_PREFERENCES.paneWidths);
+    setTerminalPreferences(DEFAULT_PREFERENCES.terminal);
+    setRepositoryTerminals((current) =>
+      Object.fromEntries(
+        Object.entries(current).map(([path, terminal]) => [
+          path,
+          resetTerminalDimensions(terminal),
+        ]),
+      ),
+    );
+  }, [showError, t, toolchainAdapter, toolchainBusy]);
+
   useEffect(() => {
     applyAppearance(appearance);
     void applyNativeAppearance(appearance);
   }, [appearance]);
 
   useEffect(() => applyTypography(fontSize, uiFont, codeFont), [codeFont, fontSize, uiFont]);
+
+  useEffect(() => {
+    if (!isTauri() || terminalPreferences.shell) return undefined;
+    let alive = true;
+    void invoke<string>('terminal_default_shell')
+      .then((shell) => {
+        if (alive) setTerminalPreferences((current) => ({ ...current, shell }));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [terminalPreferences.shell]);
 
   useEffect(() => {
     applyDocumentLanguage(language);
@@ -954,6 +1087,8 @@ export function App({
       editorWrapColumn,
       ...(repositoryBasePath ? { repositoryBasePath } : {}),
       paneWidths,
+      terminal: terminalPreferences,
+      repositoryTerminals,
     }));
   }, [
     appearance,
@@ -971,6 +1106,8 @@ export function App({
     splitStageView,
     useConventionalCommits,
     stickyFileHeaders,
+    terminalPreferences,
+    repositoryTerminals,
     uiFont,
   ]);
 
@@ -1531,6 +1668,7 @@ export function App({
     let relocatedRepoId: string | undefined;
     setBusy(true);
     try {
+      if (oldRepo && !(await stopRepositoryTerminals(oldRepo.repoId))) return;
       const attached = await adapter.attach({ kind: 'openExisting', path: relocation.newPath });
       attachedRepo = attached.selectedRepoId
         ? attached.repos.find((candidate) => candidate.repoId === attached.selectedRepoId)
@@ -1540,6 +1678,10 @@ export function App({
         ? await transferRelocationDraft(attachedRepo, draft)
         : attachedRepo;
       if (oldRepo) await adapter.detach?.(oldRepo.repoId);
+      discardTerminalRuntimes(
+        repositoryTerminals[relocation.oldPath]?.sessions.map((session) => session.terminalId) ??
+          [],
+      );
       setWorkspace((current) => {
         const withoutOld = oldRepo
           ? {
@@ -1566,6 +1708,25 @@ export function App({
       setRepositoryHealthIssues(preferences.repositoryHealthIssues);
       setRepositoryAvailability((current) => {
         const next = { ...current, [relocation.newPath]: 'available' as const };
+        delete next[relocation.oldPath];
+        return next;
+      });
+      setRepositoryTerminals((current) => {
+        const terminal = current[relocation.oldPath];
+        if (!terminal) return current;
+        const next = { ...current, [relocation.newPath]: terminal };
+        delete next[relocation.oldPath];
+        return next;
+      });
+      setTerminalOpenPaths((current) => {
+        if (!Object.hasOwn(current, relocation.oldPath)) return current;
+        const next = { ...current, [relocation.newPath]: current[relocation.oldPath]! };
+        delete next[relocation.oldPath];
+        return next;
+      });
+      setTerminalMaximizedPaths((current) => {
+        if (!Object.hasOwn(current, relocation.oldPath)) return current;
+        const next = { ...current, [relocation.newPath]: current[relocation.oldPath]! };
         delete next[relocation.oldPath];
         return next;
       });
@@ -1625,16 +1786,35 @@ export function App({
     const attached = workspaceRef.current.repos.find((candidate) => candidate.path === path);
     setBusy(true);
     try {
+      if (attached && !(await stopRepositoryTerminals(attached.repoId))) return;
       if (deleteFiles) {
         if (!adapter.deleteRepository) throw new Error(t('deleteRepositoryFailed'));
         await adapter.deleteRepository(path);
       }
       if (attached) await disconnectRepository(attached);
       const preferences = forgetRepositoryPath(path);
+      discardTerminalRuntimes(
+        repositoryTerminals[path]?.sessions.map((session) => session.terminalId) ?? [],
+      );
       setRegisteredPaths(preferences.registeredRepoPaths);
       setRepositoryNames(preferences.repositoryNames);
       setRepositoryHealthIssues(preferences.repositoryHealthIssues);
       setRepositoryAvailability((current) => {
+        const next = { ...current };
+        delete next[path];
+        return next;
+      });
+      setRepositoryTerminals((current) => {
+        const next = { ...current };
+        delete next[path];
+        return next;
+      });
+      setTerminalOpenPaths((current) => {
+        const next = { ...current };
+        delete next[path];
+        return next;
+      });
+      setTerminalMaximizedPaths((current) => {
         const next = { ...current };
         delete next[path];
         return next;
@@ -1805,6 +1985,39 @@ export function App({
     pendingNavigation,
     pendingOperationAction,
   ]);
+
+  useEffect(() => {
+    const handleTerminalShortcut = (event: KeyboardEvent): void => {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        document.querySelector('[aria-modal="true"]') ||
+        event.key.toLocaleLowerCase() !== 'j' ||
+        !event.metaKey ||
+        event.shiftKey ||
+        event.altKey ||
+        event.ctrlKey
+      )
+        return;
+      const current = selectedRepo(workspaceRef.current);
+      if (!current) return;
+      event.preventDefault();
+      setRepositoryTerminals((terminals) =>
+        terminals[current.path]
+          ? terminals
+          : { ...terminals, [current.path]: createTerminalState() },
+      );
+      const isDiff = pageRef.current === 'workspace' && workspaceViewRef.current === 'diff';
+      setTerminalOpenPaths((paths) => ({
+        ...paths,
+        [current.path]: isDiff ? !paths[current.path] : true,
+      }));
+      requestNavigationRef.current({ repoId: current.repoId, page: 'workspace', view: 'diff' });
+    };
+    window.addEventListener('keydown', handleTerminalShortcut);
+    return () => window.removeEventListener('keydown', handleTerminalShortcut);
+  }, []);
 
   const applyOutcome = (snapshot?: RepoSnapshot): void => {
     if (snapshot) setWorkspace((current) => replaceRepo(current, snapshot));
@@ -2177,16 +2390,37 @@ export function App({
   };
 
   const completeWindowClose = async (save: boolean): Promise<void> => {
-    if (save) {
+    if (save && unsavedDirtyRef.current) {
       const saved = await leaveHandleRef.current?.save();
       if (!saved) return;
     }
+    try {
+      if (hasRunningTerminals()) await stopRunningTerminals();
+    } catch (cause) {
+      showError(t('closeWindowFailedTitle'), cause, t('closeWindowFailed'));
+      return;
+    }
+    if (nativeExitRequestedRef.current) {
+      try {
+        await exitApplication();
+      } catch (cause) {
+        showError(t('closeWindowFailedTitle'), cause, t('closeWindowFailed'));
+      }
+      return;
+    }
     setPendingWindowClose(false);
+    setPendingTerminalClose(false);
     try {
       await getCurrentWindow().destroy();
     } catch (cause) {
       showError(t('closeWindowFailedTitle'), cause, t('closeWindowFailed'));
     }
+  };
+
+  const cancelWindowClose = (): void => {
+    nativeExitRequestedRef.current = false;
+    setPendingWindowClose(false);
+    setPendingTerminalClose(false);
   };
 
   const cancelActivity = async (entry: ActivityEntry): Promise<void> => {
@@ -2226,6 +2460,15 @@ export function App({
   const beginAppUpdate = async (save: boolean, discard = false): Promise<void> => {
     if (updateBlocked || updateInstalling) return;
     if (save && !(await leaveHandleRef.current?.save())) return;
+    if (hasRunningTerminals()) {
+      if (!window.confirm(t('runningTerminalsUpdateConfirm'))) return;
+      try {
+        await stopRunningTerminals();
+      } catch (cause) {
+        showError(t('updateInstallFailedTitle'), cause, t('updateInstallFailed'));
+        return;
+      }
+    }
     if (discard) {
       unsavedDirtyRef.current = false;
       setWorkspaceViewRevision((current) => current + 1);
@@ -2277,8 +2520,14 @@ export function App({
   const unavailableRepo = unavailableRepoPath
     ? workspace.repos.find((candidate) => candidate.path === unavailableRepoPath)
     : undefined;
+  const relocationRepo = relocation
+    ? workspace.repos.find((candidate) => candidate.path === relocation.oldPath)
+    : undefined;
   const pendingForgetRepository = pendingForgetPath
     ? registeredRepositories.find((candidate) => candidate.path === pendingForgetPath)
+    : undefined;
+  const pendingForgetAttachedRepo = pendingForgetPath
+    ? workspace.repos.find((candidate) => candidate.path === pendingForgetPath)
     : undefined;
   const sidebarControlLabel = t(sidebarOpen ? 'closeSidebar' : 'openSidebar');
   const sidebarControl = (
@@ -2463,6 +2712,7 @@ export function App({
               stickyFileHeaders={stickyFileHeaders}
               editorLineWrapping={editorLineWrapping}
               editorWrapColumn={editorWrapColumn}
+              terminal={terminalPreferences}
               {...(toolchainStatus ? { toolchainStatus } : {})}
               toolchainBusy={toolchainBusy}
               onAppearanceChange={changeAppearance}
@@ -2482,12 +2732,22 @@ export function App({
               onStickyFileHeadersChange={setStickyFileHeaders}
               onEditorLineWrappingChange={setEditorLineWrapping}
               onEditorWrapColumnChange={setEditorWrapColumn}
+              onTerminalChange={setTerminalPreferences}
               onResetPaneWidths={() => {
                 setPaneWidths(DEFAULT_PREFERENCES.paneWidths);
+                setRepositoryTerminals((current) =>
+                  Object.fromEntries(
+                    Object.entries(current).map(([path, terminal]) => [
+                      path,
+                      resetTerminalDimensions(terminal),
+                    ]),
+                  ),
+                );
                 setNotice({ level: 'info', message: { id: 'panePositionsResetCompleted' } });
               }}
               onIgnorePatternsChange={changeIgnorePatterns}
               onToolchainModeChange={changeToolchainMode}
+              onResetAllSettings={resetAllSettings}
             />
           ) : null}
 
@@ -2604,8 +2864,49 @@ export function App({
                       stickyFileHeaders={stickyFileHeaders}
                       editorLineWrapping={editorLineWrapping}
                       editorWrapColumn={editorWrapColumn}
+                      sidebarVisible={sidebarVisible}
                       onPaneWidthsChange={(diff) =>
                         setPaneWidths((current) => ({ ...current, diff }))
+                      }
+                      terminal={repositoryTerminals[repo.path]}
+                      terminalPreferences={terminalPreferences}
+                      onTerminalPreferencesChange={setTerminalPreferences}
+                      codeFont={codeFont}
+                      fontSize={fontSize}
+                      terminalOpen={Boolean(terminalOpenPaths[repo.path])}
+                      terminalMaximized={Boolean(terminalMaximizedPaths[repo.path])}
+                      onTerminalChange={(update) => {
+                        const next =
+                          typeof update === 'function'
+                            ? update(repositoryTerminalsRef.current[repo.path])
+                            : update;
+                        const latestTerminals = { ...repositoryTerminalsRef.current };
+                        if (next) latestTerminals[repo.path] = next;
+                        else delete latestTerminals[repo.path];
+                        repositoryTerminalsRef.current = latestTerminals;
+                        setRepositoryTerminals((current) => {
+                          const nextTerminal =
+                            typeof update === 'function' ? update(current[repo.path]) : update;
+                          const nextTerminals = { ...current };
+                          if (nextTerminal) nextTerminals[repo.path] = nextTerminal;
+                          else delete nextTerminals[repo.path];
+                          return nextTerminals;
+                        });
+                        if (!next)
+                          setTerminalMaximizedPaths((current) => {
+                            const nextPaths = { ...current };
+                            delete nextPaths[repo.path];
+                            return nextPaths;
+                          });
+                      }}
+                      onTerminalOpenChange={(open) =>
+                        setTerminalOpenPaths((current) => ({ ...current, [repo.path]: open }))
+                      }
+                      onTerminalMaximizedChange={(maximized) =>
+                        setTerminalMaximizedPaths((current) => ({
+                          ...current,
+                          [repo.path]: maximized,
+                        }))
                       }
                     />
                   ) : (
@@ -2812,6 +3113,9 @@ export function App({
               />
               <DialogBody>
                 <code className="repository-relocation-path">{unavailableRepoPath}</code>
+                {unavailableRepo && hasRunningTerminalsForRepository(unavailableRepo.repoId) ? (
+                  <p className="field-error">{t('runningTerminalsRepositoryDescription')}</p>
+                ) : null}
                 {unavailableRepo?.operation.kind !== 'none' ? (
                   <p className="field-error">{t('forgetRepositoryOperationBlocked')}</p>
                 ) : null}
@@ -2842,9 +3146,9 @@ export function App({
                     onClick={() =>
                       settleUiAction(
                         (async () => {
+                          if (!(await disconnectRepository(unavailableRepo, true))) return;
                           unsavedDirtyRef.current = false;
                           setWorkspaceViewRevision((current) => current + 1);
-                          await disconnectRepository(unavailableRepo);
                           setUnavailableRepoPath(undefined);
                         })(),
                       )
@@ -2894,6 +3198,9 @@ export function App({
                     </dd>
                   </div>
                 </dl>
+                {relocationRepo && hasRunningTerminalsForRepository(relocationRepo.repoId) ? (
+                  <p className="field-error">{t('runningTerminalsRepositoryDescription')}</p>
+                ) : null}
               </DialogBody>
               <DialogFooter>
                 <Button
@@ -2968,6 +3275,10 @@ export function App({
                     unsavedDirtyRef.current,
                 ) ? (
                   <p className="field-error">{t('unsavedChangesWillBeDiscarded')}</p>
+                ) : null}
+                {pendingForgetAttachedRepo &&
+                hasRunningTerminalsForRepository(pendingForgetAttachedRepo.repoId) ? (
+                  <p className="field-error">{t('runningTerminalsRepositoryDescription')}</p>
                 ) : null}
               </DialogBody>
               <DialogFooter>
@@ -3249,35 +3560,47 @@ export function App({
             <Dialog
               labelledBy="unsaved-close-title"
               role="alertdialog"
-              onDismiss={() => setPendingWindowClose(false)}
+              onDismiss={cancelWindowClose}
             >
               <DialogHeader
                 titleId="unsaved-close-title"
-                title={t('unsavedChanges')}
-                description={t('saveOrDiscardBeforeClosing')}
+                title={pendingTerminalClose ? t('runningTerminalsTitle') : t('unsavedChanges')}
+                description={
+                  pendingTerminalClose
+                    ? t('runningTerminalsCloseDescription')
+                    : t('saveOrDiscardBeforeClosing')
+                }
               />
               <DialogFooter>
-                <Button
-                  type="button"
-                  data-dialog-initial-focus
-                  onClick={() => setPendingWindowClose(false)}
-                >
+                <Button type="button" data-dialog-initial-focus onClick={cancelWindowClose}>
                   {t('cancel')}
                 </Button>
-                <Button
-                  type="button"
-                  variant="dangerQuiet"
-                  onClick={() => settleUiAction(completeWindowClose(false))}
-                >
-                  {t('closeWithoutSaving')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  onClick={() => settleUiAction(completeWindowClose(true))}
-                >
-                  {t('saveAndClose')}
-                </Button>
+                {pendingTerminalClose && !unsavedDirtyRef.current ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    onClick={() => settleUiAction(completeWindowClose(false))}
+                  >
+                    {t('close')}
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      type="button"
+                      variant="dangerQuiet"
+                      onClick={() => settleUiAction(completeWindowClose(false))}
+                    >
+                      {t('closeWithoutSaving')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => settleUiAction(completeWindowClose(true))}
+                    >
+                      {t('saveAndClose')}
+                    </Button>
+                  </>
+                )}
               </DialogFooter>
             </Dialog>
           ) : null}

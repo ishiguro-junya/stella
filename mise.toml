@@ -52,7 +52,7 @@ run = [
 description = "ドキュメントの書式、文章、リンクを検査する"
 run = [
   "pnpm exec markdownlint-cli2",
-  "pnpm exec textlint README.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md '.agents/**/*.md'",
+  "pnpm exec textlint README.md CONTRIBUTING.md '.agents/**/*.md'",
   "lychee '**/*.md' '.agents/**/*.md'",
 ]
 

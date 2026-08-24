@@ -42,5 +42,19 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {children}
     </button>
   );
-  return tooltip ? <Tooltip content={tooltip}>{button}</Tooltip> : button;
+  const trigger =
+    tooltip && props.disabled ? (
+      <span
+        className="button-tooltip-trigger"
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 無効なネイティブボタンではフォーカスできないため、ツールチップ用の親要素をフォーカス可能にする。
+        tabIndex={0}
+        aria-label={props['aria-label']}
+        aria-describedby={props['aria-describedby']}
+      >
+        {button}
+      </span>
+    ) : (
+      button
+    );
+  return tooltip ? <Tooltip content={tooltip}>{trigger}</Tooltip> : button;
 });

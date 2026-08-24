@@ -199,7 +199,11 @@ pub enum DiffTarget {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
 pub enum PatchSelection {
     Lines {
         path: String,
@@ -1296,6 +1300,42 @@ mod tests {
                 "localizedMessage": { "id": "errorGitFailed" },
                 "details": { "stderr": "fatal: rejected" }
             })
+        );
+    }
+
+    #[test]
+    fn patch_selections_decode_the_frontend_camel_case_fields() {
+        assert_eq!(
+            serde_json::from_value::<PatchSelection>(json!({
+                "kind": "lines",
+                "path": "src/app.ts",
+                "diffRevision": "revision",
+                "side": "additions",
+                "startLine": 3,
+                "endLine": 5
+            }))
+            .unwrap(),
+            PatchSelection::Lines {
+                path: "src/app.ts".into(),
+                diff_revision: "revision".into(),
+                side: SelectionSide::Additions,
+                start_line: 3,
+                end_line: 5,
+            }
+        );
+        assert_eq!(
+            serde_json::from_value::<PatchSelection>(json!({
+                "kind": "hunk",
+                "path": "src/app.ts",
+                "diffRevision": "revision",
+                "hunkIndex": 2
+            }))
+            .unwrap(),
+            PatchSelection::Hunk {
+                path: "src/app.ts".into(),
+                diff_revision: "revision".into(),
+                hunk_index: 2,
+            }
         );
     }
 

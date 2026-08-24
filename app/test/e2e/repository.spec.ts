@@ -191,12 +191,13 @@ describe('Repository and Branch navigation', () => {
     await expect($('.diff-list-footer .diff-action-bar')).toBeDisplayed();
     await expect($('.repository-view-tabs')).not.toExist();
     const footerActions = $$('.diff-list-footer .diff-action-bar .diff-action-button');
-    const actionLabels = ['コミット', 'プル', 'プッシュ', 'フェッチ'];
+    const actionLabels = ['ターミナル', 'コミット', 'プル', 'プッシュ', 'フェッチ'];
     expect(await footerActions.map((button) => button.getAttribute('aria-label'))).toEqual(
       actionLabels,
     );
-    expect(await footerActions.map((button) => button.getText())).toEqual(['', '', '', '']);
+    expect(await footerActions.map((button) => button.getText())).toEqual(['', '', '', '', '']);
     expect(await footerActions.map((button) => button.getAttribute('title'))).toEqual([
+      null,
       null,
       null,
       null,
@@ -304,7 +305,7 @@ describe('Repository and Branch navigation', () => {
       actionBarRightGap: 6,
       actionButtonIconWidth: 16,
       actionButtonSize: [28, 28],
-      actionButtonHorizontalGaps: [2, 2, 2],
+      actionButtonHorizontalGaps: [2, 2, 2, 2],
       actionLabels: 0,
       headerBottom: 64,
       sidebarRight: 360,

@@ -1,12 +1,13 @@
 import { $, browser, expect } from '@wdio/globals';
 import '@wdio/tauri-service';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
   debugAt,
   expectAttachedTabs,
   expectInteractiveSelectedColors,
+  installHeadlessAnimationDriver,
   openRepository,
   resetApp,
   selectSetting,
@@ -92,6 +93,120 @@ async function readEditorPosition(): Promise<EditorPosition> {
           ? (activeLineRect.top + activeLineRect.height / 2 - scrollerRect.top) /
             scrollerRect.height
           : 1,
+    };
+  });
+}
+
+async function readTerminalAppearance() {
+  return browser.execute(() => {
+    const host = document.querySelector<HTMLElement>('.terminal-host');
+    const xterm = host?.querySelector<HTMLElement>('[data-appearance-probe="terminal-appearance"]');
+    if (!host) return undefined;
+    const expected = document.createElement('div');
+    expected.style.cssText =
+      'position:fixed;visibility:hidden;background:var(--code-surface);color:var(--code-text);font-family:var(--font-mono);font-size:var(--code-font-size)';
+    document.body.append(expected);
+    const hostStyle = getComputedStyle(host);
+    const expectedStyle = getComputedStyle(expected);
+    const result = {
+      probePresent: xterm?.isConnected ?? false,
+      host: {
+        backgroundColor: hostStyle.backgroundColor,
+        color: hostStyle.color,
+        fontFamily: hostStyle.fontFamily,
+        fontSize: hostStyle.fontSize,
+      },
+      expected: {
+        backgroundColor: expectedStyle.backgroundColor,
+        color: expectedStyle.color,
+        fontFamily: expectedStyle.fontFamily,
+        fontSize: expectedStyle.fontSize,
+      },
+      theme: document.documentElement.dataset.theme,
+    };
+    expected.remove();
+    return result;
+  });
+}
+
+async function waitForFileLineCount(path: string, expected: number): Promise<void> {
+  await browser.waitUntil(
+    async () => {
+      try {
+        return (
+          (await readFile(path, 'utf8')).trim().split(/\n/u).filter(Boolean).length === expected
+        );
+      } catch {
+        return false;
+      }
+    },
+    { timeout: 20_000, timeoutMsg: `Expected ${expected} terminal start records.` },
+  );
+}
+
+function terminateProcessGroup(processGroup: number | undefined): void {
+  if (!processGroup || !Number.isSafeInteger(processGroup) || processGroup < 1) return;
+  try {
+    process.kill(-processGroup, 'SIGKILL');
+  } catch (cause) {
+    if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ESRCH') {
+      return;
+    }
+    throw cause;
+  }
+}
+
+function processGroupIsGone(processGroup: number): boolean {
+  try {
+    process.kill(-processGroup, 0);
+    return false;
+  } catch (cause) {
+    return typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ESRCH';
+  }
+}
+
+interface TerminalGeometry {
+  bottom: number;
+  height: number;
+  left: number;
+  right: number;
+  top: number;
+  width: number;
+}
+
+interface InitialTerminalGeometry {
+  canvas: TerminalGeometry | undefined;
+  host: TerminalGeometry | undefined;
+  screen: TerminalGeometry | undefined;
+  viewport: TerminalGeometry | undefined;
+}
+
+async function readInitialTerminalGeometry(): Promise<InitialTerminalGeometry> {
+  return browser.execute(() => {
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- WebViewへ渡す関数は自己完結させる。
+    const rect = (element: Element | null): TerminalGeometry | undefined => {
+      const value = element?.getBoundingClientRect();
+      return value
+        ? {
+            bottom: value.bottom,
+            height: value.height,
+            left: value.left,
+            right: value.right,
+            top: value.top,
+            width: value.width,
+          }
+        : undefined;
+    };
+    const host = document.querySelector<HTMLElement>('.terminal-host');
+    const xterm = host?.querySelector<HTMLElement>('.xterm') ?? null;
+    const viewport = xterm?.querySelector<HTMLElement>('.xterm-viewport') ?? null;
+    const screen = xterm?.querySelector<HTMLElement>('.xterm-screen') ?? null;
+    const canvas = screen?.querySelector<HTMLCanvasElement>('canvas') ?? null;
+    return {
+      canvas: rect(canvas),
+      host: rect(host),
+      screen: rect(screen),
+      viewport: rect(viewport),
     };
   });
 }
@@ -816,7 +931,6 @@ describe('Diff', () => {
     const tags = pushDialog.$('label=すべてのローカルタグをプッシュ').$('input');
     await force.click();
     await tags.click();
-    await setLogicalWindowSize(860, 560);
     const forceWarning = pushDialog.$('.inline-alert.warning');
     await expect(forceWarning).toBeDisplayed();
     await expect(forceWarning).toHaveText(
@@ -833,8 +947,6 @@ describe('Diff', () => {
     ).toBe(true);
     await expect(pushDialog.$('button[type="submit"]')).not.toHaveElementClass('danger');
     await pushDialog.$('button=キャンセル').click();
-    await setLogicalWindowSize(1180, 760);
-
     await $('.diff-action-button[aria-label="プッシュ"]').click();
     pushDialog = $('[role="dialog"][aria-labelledby="push-dialog-title"]');
     await pushDialog.waitForDisplayed();
@@ -913,12 +1025,14 @@ describe('Diff', () => {
     await expect(commitTrigger).toHaveAttribute('aria-expanded', 'false');
     const actionButtons = $$('.diff-action-bar .diff-action-button');
     expect(await actionButtons.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'ターミナル',
       'コミット',
       'プル',
       'プッシュ',
       'フェッチ',
     ]);
     expect(await actionButtons.map((button) => button.getAttribute('title'))).toEqual([
+      null,
       null,
       null,
       null,
@@ -1019,6 +1133,7 @@ describe('Diff', () => {
       firstGroupOffset: 0,
       actionLabelsRemoved: true,
       actionIconSizes: [
+        ['16px', '16px'],
         ['16px', '16px'],
         ['16px', '16px'],
         ['16px', '16px'],
@@ -1140,7 +1255,6 @@ describe('Diff', () => {
     expect(
       await browser.execute(() => document.activeElement?.getAttribute('data-commit-field')),
     ).toBe('description');
-    await setLogicalWindowSize(860, 560);
     expect(
       await browser.execute(() => {
         const element = document.querySelector<HTMLElement>('[role="dialog"]');
@@ -1182,7 +1296,6 @@ describe('Diff', () => {
     expect(validationLayout?.fieldsAligned).toBeLessThanOrEqual(1);
     await conventionalCommitDialog.$('[data-commit-field="type"]').setValue('feat');
     await expect(conventionalCommitDialog.$('#commit-type-error')).not.toBeDisplayed();
-    await setLogicalWindowSize(1180, 760);
     await conventionalCommitDialog
       .$('[data-commit-field="description"]')
       .setValue('E2Eリポジトリを初期化する');
@@ -1985,17 +2098,14 @@ describe('Diff', () => {
           ].some((element) => getComputedStyle(element).display !== 'none'),
         };
       }, scrollLeft);
+    await setLogicalWindowSize(1280, 800);
     const hunkLayouts: { expectedScrollLeft: number; layout: HunkLayout }[] = [];
-    for (const width of [1180, 1100, 1000, 920, 860, 920, 1000, 860]) {
-      // oxlint-disable-next-line no-await-in-loop -- 同じ差分を各ウィンドウ幅で順に再描画する。
-      await setLogicalWindowSize(width, 760);
-      for (const expectedScrollLeft of [0, 160]) {
-        // oxlint-disable-next-line no-await-in-loop -- 同じ幅で横スクロール位置を順に検証する。
-        const layout = await readHunkLayout(expectedScrollLeft);
-        hunkLayouts.push({ expectedScrollLeft, layout });
-      }
+    for (const expectedScrollLeft of [0, 160]) {
+      // oxlint-disable-next-line no-await-in-loop -- 同じ差分で横スクロール位置を順に検証する。
+      const layout = await readHunkLayout(expectedScrollLeft);
+      hunkLayouts.push({ expectedScrollLeft, layout });
     }
-    expect(hunkLayouts).toHaveLength(16);
+    expect(hunkLayouts).toHaveLength(2);
     for (const { expectedScrollLeft, layout } of hunkLayouts) {
       expectHunkLayout(layout, expectedScrollLeft);
     }
@@ -2012,7 +2122,6 @@ describe('Diff', () => {
         }),
       { timeout: 10_000, timeoutMsg: 'The split scrolling Diff did not render.' },
     );
-    await setLogicalWindowSize(860, 760);
     const splitScrollStartLayout = await readHunkLayout(0);
     const splitScrollOffsetLayout = await readHunkLayout(160);
     expectHunkLayout(splitScrollStartLayout, 0);
@@ -2137,6 +2246,443 @@ describe('Diff', () => {
       '選択した行をステージ',
       '選択行を破棄',
     ]);
+  });
+
+  it('opens and manages the Diff terminal with Command-J', async () => {
+    await browser.keys(['Meta', 'j']);
+    const panel = $('.terminal-panel');
+    await panel.waitForDisplayed({ timeout: 20_000 });
+    // oxlint-disable-next-line typescript/await-thenable -- WebdriverIOの要素配列は実行時に解決する必要がある。
+    expect(await $$('.terminal-tab')).toHaveLength(1);
+    const firstTab = $('.terminal-tab');
+    const firstTabPresentation = await firstTab.getText();
+    const firstTabLabel = await firstTab.getAttribute('aria-label');
+    expect(firstTabPresentation).toBeTruthy();
+    expect(firstTabLabel).toMatch(/^.+、全1件中1件目$/u);
+    await browser.execute(() => {
+      document.querySelector<HTMLButtonElement>('.terminal-tab')?.focus();
+    });
+    const firstTabTooltip = $('.app-tooltip');
+    await firstTabTooltip.waitForDisplayed({ timeout: 10_000 });
+    const firstTabTooltipText = await firstTabTooltip.getText();
+    expect(firstTabTooltipText).toBe(firstTabPresentation);
+
+    await $('.sidebar-toggle-button').click();
+    await expect($('.app-shell')).toHaveElementClass('is-sidebar-closed');
+    const terminalWidth = await browser.execute(() => {
+      const workspace = document
+        .querySelector<HTMLElement>('.workspace-main')!
+        .getBoundingClientRect();
+      const terminal = document
+        .querySelector<HTMLElement>('.diff-right-area')!
+        .getBoundingClientRect();
+      return {
+        leftGap: Math.abs(workspace.left - terminal.left),
+        rightGap: Math.abs(workspace.right - terminal.right),
+      };
+    });
+    expect(terminalWidth.leftGap).toBeLessThanOrEqual(1);
+    expect(terminalWidth.rightGap).toBeLessThanOrEqual(1);
+    await $('.sidebar-toggle-button').click();
+    await expect($('.app-shell')).not.toHaveElementClass('is-sidebar-closed');
+
+    const add = $('button[aria-label="ターミナルを追加"]');
+    for (let index = 0; index < 7; index += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- タブ数の更新後に次の追加を行う。
+      await add.click();
+    }
+    // oxlint-disable-next-line typescript/await-thenable -- WebdriverIOの要素配列は実行時に解決する必要がある。
+    expect(await $$('.terminal-tab')).toHaveLength(8);
+    await expect(add).toBeDisabled();
+    await expect(add).toHaveAttribute(
+      'aria-description',
+      'このリポジトリにはターミナルを8個まで作成できます。',
+    );
+    // oxlint-disable-next-line typescript/await-thenable -- WebdriverIOの要素配列は実行時に解決する必要がある。
+    const closeButtons = await $$('[data-terminal-close-id]');
+    expect(closeButtons).toHaveLength(8);
+    await browser.waitUntil(
+      () => browser.execute(() => document.querySelectorAll('.terminal-pane').length === 8),
+      { timeout: 20_000, timeoutMsg: 'All terminal sessions were not displayed.' },
+    );
+    const selectedTerminalId = await $('.terminal-tab[aria-selected="true"]').getAttribute(
+      'data-terminal-id',
+    );
+    const unselectedClose = closeButtons[1];
+    if (!unselectedClose) throw new Error('Terminal close button was not found.');
+    await unselectedClose.click();
+    await browser.acceptAlert().catch(() => undefined);
+    await browser.waitUntil(
+      () => browser.execute(() => document.querySelectorAll('.terminal-tab').length === 7),
+      { timeout: 20_000, timeoutMsg: 'Unselected terminal session was not removed.' },
+    );
+    expect(await $('.terminal-tab[aria-selected="true"]').getAttribute('data-terminal-id')).toBe(
+      selectedTerminalId,
+    );
+
+    const maximize = $('button[aria-label="ターミナルを最大化"]');
+    await maximize.click();
+    await expect(panel).toHaveElementClass('is-maximized');
+    await $('button[aria-label="ターミナルを最小化"]').click();
+    await expect(panel).not.toHaveElementClass('is-maximized');
+    await $('button[aria-label="ターミナルを閉じる"]').click();
+    await expect(panel).not.toExist();
+
+    // 後続のE2Eが終了確認ダイアログへ入らないよう、閉じる操作で作成したPTYを削除する。
+    await $('button[aria-label="ターミナル"]').click();
+    const reopenedPanel = $('.terminal-panel');
+    await reopenedPanel.waitForDisplayed({ timeout: 20_000 });
+    for (let remaining = 7; remaining > 0; remaining -= 1) {
+      const close = $('[data-terminal-close-id]');
+      // oxlint-disable-next-line eslint/no-await-in-loop -- 削除完了後に次のタブを操作する。
+      await close.click();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- 実行中PTYの確認をタブごとに処理する。
+      await browser.acceptAlert().catch(() => undefined);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- タブ数の反映を待って次の削除対象を確定する。
+      await browser.waitUntil(
+        () =>
+          browser.execute(
+            (expected) => document.querySelectorAll('.terminal-tab').length === expected,
+            remaining - 1,
+          ),
+        {
+          timeout: 20_000,
+          timeoutMsg: 'Terminal session was not removed.',
+        },
+      );
+    }
+    await expect(reopenedPanel).not.toExist();
+  });
+
+  it('starts the terminal at the fitted viewport size', async () => {
+    await writeExecutableRepositoryFile(
+      repositoryPath,
+      'record-initial-pty-size.sh',
+      '#!/bin/sh\nstty size > initial-pty-size.txt\nwhile :; do sleep 1; done\n',
+    );
+    const shellPath = join(repositoryPath, 'record-initial-pty-size.sh');
+    const recordedSize = join(repositoryPath, 'initial-pty-size.txt');
+    await resetApp({ language: 'ja', splitStageView: true });
+    await browser.execute((nextShellPath) => {
+      const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
+      preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
+      localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
+    }, shellPath);
+    await browser.refresh();
+    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
+    await installHeadlessAnimationDriver();
+    await openRepository(repositoryPath);
+    await writeRepositoryFile(repositoryPath, 'README.md', '# Stella E2E\n');
+    await browser.execute(() => window.dispatchEvent(new Event('focus')));
+    await $('input[aria-label="ステージ README.md"]').waitForClickable({ timeout: 20_000 });
+
+    await browser.keys(['Meta', 'j']);
+    await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+    let geometry: InitialTerminalGeometry | undefined;
+    let ptySize: number[] = [];
+    await browser.waitUntil(
+      async () => {
+        try {
+          ptySize = (await readFile(recordedSize, 'utf8'))
+            .trim()
+            .split(/\s+/u)
+            .map((value) => Number.parseInt(value, 10));
+        } catch {
+          return false;
+        }
+        geometry = await readInitialTerminalGeometry();
+        return (
+          ptySize.length === 2 &&
+          ptySize.every(Number.isSafeInteger) &&
+          [geometry.host, geometry.viewport, geometry.screen, geometry.canvas].every(
+            (part) =>
+              part !== undefined &&
+              Number.isFinite(part.width) &&
+              Number.isFinite(part.height) &&
+              part.width > 0 &&
+              part.height > 0,
+          )
+        );
+      },
+      { timeout: 20_000, timeoutMsg: 'The initial terminal dimensions did not settle.' },
+    );
+    if (!geometry || ptySize.length !== 2) throw new Error('The terminal dimensions are missing.');
+    const [rows, columns] = ptySize;
+    expect([rows, columns]).not.toEqual([24, 80]);
+    expect(rows).toBeGreaterThanOrEqual(1);
+    expect(rows).toBeLessThan(24);
+    expect(columns).toBeGreaterThanOrEqual(1);
+    expect(columns).toBeLessThanOrEqual(1000);
+    for (const part of [geometry.viewport, geometry.screen, geometry.canvas]) {
+      expect(part).toBeDefined();
+      expect(part!.left).toBeGreaterThanOrEqual(geometry.host!.left - 1);
+      expect(part!.right).toBeLessThanOrEqual(geometry.host!.right + 1);
+      expect(part!.top).toBeGreaterThanOrEqual(geometry.host!.top - 1);
+      expect(part!.bottom).toBeLessThanOrEqual(geometry.host!.bottom + 1);
+    }
+
+    await $('[data-terminal-close-id]').click();
+    await browser.acceptAlert().catch(() => undefined);
+    await $('.terminal-panel').waitForExist({ reverse: true, timeout: 20_000 });
+  });
+
+  it('closes the terminal panel after the configured shell exits', async () => {
+    await writeExecutableRepositoryFile(
+      repositoryPath,
+      'exit-immediately.sh',
+      '#!/bin/sh\nexit 0\n',
+    );
+    const shellPath = join(repositoryPath, 'exit-immediately.sh');
+    await resetApp({ language: 'ja', splitStageView: true });
+    await browser.execute((nextShellPath) => {
+      const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
+      preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
+      localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
+    }, shellPath);
+    await browser.refresh();
+    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
+    await installHeadlessAnimationDriver();
+    await openRepository(repositoryPath);
+    await writeRepositoryFile(repositoryPath, 'README.md', '# Stella E2E\n');
+    await browser.execute(() => window.dispatchEvent(new Event('focus')));
+    await $('input[aria-label="ステージ README.md"]').waitForClickable({ timeout: 20_000 });
+
+    await browser.keys(['Meta', 'j']);
+    const panel = $('.terminal-panel');
+    await panel.waitForExist({ timeout: 20_000 });
+    await panel.waitForExist({ reverse: true, timeout: 20_000 });
+    await expect(panel).not.toExist();
+  });
+
+  it('starts restored split terminals only when each tab is first selected', async () => {
+    await writeExecutableRepositoryFile(
+      repositoryPath,
+      'record-restored-terminal-start.sh',
+      '#!/bin/sh\nprintf "%s\\n" "$$" >> restored-terminal-starts.txt\nexec /bin/zsh -f\n',
+    );
+    const shellPath = join(repositoryPath, 'record-restored-terminal-start.sh');
+    const startRecords = join(repositoryPath, 'restored-terminal-starts.txt');
+    const firstTerminalId = 'restored-first-terminal';
+    const secondTerminalId = 'restored-second-terminal';
+    await resetApp({ language: 'ja', splitStageView: true });
+    await browser.execute(
+      ({ nextShellPath, path, first, second }) => {
+        const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
+        preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
+        preferences.repositoryTerminals = {
+          [path]: {
+            sessions: [{ terminalId: first }, { terminalId: second }],
+            selectedTerminalId: first,
+            bottomHeight: 240,
+            rightWidth: 420,
+          },
+        };
+        localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
+      },
+      {
+        nextShellPath: shellPath,
+        path: repositoryPath,
+        first: firstTerminalId,
+        second: secondTerminalId,
+      },
+    );
+    await browser.refresh();
+    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
+    await installHeadlessAnimationDriver();
+    await openRepository(repositoryPath);
+    await writeRepositoryFile(repositoryPath, 'README.md', '# Stella E2E\n');
+    await browser.execute(() => window.dispatchEvent(new Event('focus')));
+    await $('input[aria-label="ステージ README.md"]').waitForClickable({ timeout: 20_000 });
+
+    try {
+      await browser.keys(['Meta', 'j']);
+      await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+      await expect($(`[data-terminal-id="${firstTerminalId}"]`)).toExist();
+      await waitForFileLineCount(startRecords, 1);
+      expect(await browser.execute(() => document.querySelectorAll('.terminal-pane').length)).toBe(
+        2,
+      );
+      await expect($(`[data-terminal-id="${secondTerminalId}"]`)).toHaveAttribute(
+        'aria-selected',
+        'false',
+      );
+      await expect($(`#terminal-pane-${secondTerminalId} .xterm`)).not.toExist();
+      expect(
+        await browser.execute(() => document.querySelectorAll('.terminal-host .xterm').length),
+      ).toBe(1);
+      await $(`[data-terminal-id="${secondTerminalId}"]`).click();
+      await waitForFileLineCount(startRecords, 2);
+    } finally {
+      for (let remaining = 2; remaining > 0; remaining -= 1) {
+        const close = $('[data-terminal-close-id]');
+        // oxlint-disable-next-line eslint/no-await-in-loop -- タブの有無を確認してから終了操作を行う。
+        if (!(await close.isExisting())) break;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- PTYを1件ずつ確実に終了する。
+        await close.click();
+        // oxlint-disable-next-line eslint/no-await-in-loop -- 実行中PTYの確認を閉じて次のタブを削除する。
+        await browser.acceptAlert().catch(() => undefined);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- 1件ずつの削除完了を待つ必要がある。
+        await browser.waitUntil(
+          () =>
+            browser.execute(
+              (expected) => document.querySelectorAll('.terminal-tab').length === expected,
+              remaining - 1,
+            ),
+          { timeout: 20_000, timeoutMsg: 'Restored terminal session was not removed.' },
+        );
+      }
+    }
+  });
+
+  it('closes both the shell and its foreground terminal process group', async () => {
+    await writeExecutableRepositoryFile(
+      repositoryPath,
+      'foreground-process-shell.sh',
+      '#!/bin/sh\nprintf "%s\\n" "$$" > shell-process-group.txt\nexec /bin/zsh -f\n',
+    );
+    const shellPath = join(repositoryPath, 'foreground-process-shell.sh');
+    const shellProcessGroupPath = join(repositoryPath, 'shell-process-group.txt');
+    const foregroundProcessGroupPath = join(repositoryPath, 'foreground-process-group.txt');
+    let shellProcessGroup: number | undefined;
+    let foregroundProcessGroup: number | undefined;
+    let processGroupsClosed = false;
+    await resetApp({ language: 'ja', splitStageView: true });
+    await browser.execute((nextShellPath) => {
+      const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
+      preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
+      localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
+    }, shellPath);
+    await browser.refresh();
+    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
+    await installHeadlessAnimationDriver();
+    await openRepository(repositoryPath);
+    await writeRepositoryFile(repositoryPath, 'README.md', '# Stella E2E\n');
+    await browser.execute(() => window.dispatchEvent(new Event('focus')));
+    await $('input[aria-label="ステージ README.md"]').waitForClickable({ timeout: 20_000 });
+
+    try {
+      await browser.keys(['Meta', 'j']);
+      await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+      const xterm = $('.terminal-host .xterm');
+      await xterm.waitForDisplayed({ timeout: 20_000 });
+      await browser.execute(() => {
+        document
+          .querySelector<HTMLTextAreaElement>('.terminal-host .xterm-helper-textarea')
+          ?.focus();
+      });
+      await browser.waitUntil(
+        () =>
+          browser.execute(
+            () => document.activeElement?.matches('.terminal-host .xterm-helper-textarea') ?? false,
+          ),
+        { timeout: 20_000, timeoutMsg: 'The terminal input was not focused.' },
+      );
+      await browser.execute((input) => {
+        const textarea = document.querySelector<HTMLTextAreaElement>(
+          '.terminal-host .xterm-helper-textarea',
+        );
+        if (!textarea) throw new Error('The terminal input was not found.');
+        textarea.value = input;
+        textarea.dispatchEvent(
+          new InputEvent('input', {
+            bubbles: true,
+            composed: true,
+            data: input,
+            inputType: 'insertText',
+          }),
+        );
+      }, "sh -c 'echo $$ > foreground-process-group.txt; while :; do sleep 1; done'\r");
+      await browser.waitUntil(
+        async () => {
+          try {
+            shellProcessGroup = Number.parseInt(
+              (await readFile(shellProcessGroupPath, 'utf8')).trim(),
+              10,
+            );
+            foregroundProcessGroup = Number.parseInt(
+              (await readFile(foregroundProcessGroupPath, 'utf8')).trim(),
+              10,
+            );
+            return (
+              Number.isSafeInteger(shellProcessGroup) &&
+              Number.isSafeInteger(foregroundProcessGroup) &&
+              shellProcessGroup > 0 &&
+              foregroundProcessGroup > 0 &&
+              shellProcessGroup !== foregroundProcessGroup
+            );
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 20_000, timeoutMsg: 'The terminal foreground process group was not recorded.' },
+      );
+      await $('[data-terminal-close-id]').click();
+      await browser.acceptAlert().catch(() => undefined);
+      await $('.terminal-panel').waitForExist({ reverse: true, timeout: 20_000 });
+      expect(processGroupIsGone(shellProcessGroup!)).toBe(true);
+      expect(processGroupIsGone(foregroundProcessGroup!)).toBe(true);
+      processGroupsClosed = true;
+    } finally {
+      if (!processGroupsClosed) {
+        // 失敗時もこのfixtureが開始したプロセスグループだけを残さない。
+        terminateProcessGroup(foregroundProcessGroup);
+        terminateProcessGroup(shellProcessGroup);
+      }
+    }
+  });
+
+  it('keeps the existing xterm DOM while terminal typography and colors follow Appearance settings', async () => {
+    await browser.keys(['Meta', 'j']);
+    await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+    await browser.waitUntil(
+      async () =>
+        browser.execute(() => {
+          const xterm = document.querySelector<HTMLElement>('.terminal-host .xterm');
+          if (!xterm) return false;
+          xterm.dataset.appearanceProbe = 'terminal-appearance';
+          return true;
+        }),
+      { timeoutMsg: 'The xterm DOM was not available for the appearance probe.' },
+    );
+
+    await $('.titlebar-actions button[aria-label="設定"]').click();
+    await $('button[data-settings-category="appearance"]').click();
+    await selectSetting('appearance', 'light');
+    await selectSetting('code-font', 'menlo');
+    await selectSetting('font-size', '120');
+    await $('.titlebar-actions button[aria-label="差分"]').click();
+    await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+    const lightAppearance = await readTerminalAppearance();
+    expect(lightAppearance).toBeDefined();
+    expect(lightAppearance?.probePresent).toBe(true);
+    expect(lightAppearance?.theme).toBe('light');
+    expect(lightAppearance?.host).toEqual(lightAppearance?.expected);
+    expect(lightAppearance?.host.fontFamily).toContain('Menlo');
+    expect(Number.parseFloat(lightAppearance?.host.fontSize ?? '')).toBeCloseTo(15.6);
+    await debugAt('terminal-appearance-light');
+
+    await $('.titlebar-actions button[aria-label="設定"]').click();
+    await $('button[data-settings-category="appearance"]').click();
+    await selectSetting('appearance', 'dark');
+    await $('.titlebar-actions button[aria-label="差分"]').click();
+    await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+    const darkAppearance = await readTerminalAppearance();
+    expect(darkAppearance).toBeDefined();
+    expect(darkAppearance?.probePresent).toBe(true);
+    expect(darkAppearance?.theme).toBe('dark');
+    expect(darkAppearance?.host).toEqual(darkAppearance?.expected);
+    expect(darkAppearance?.host.fontFamily).toContain('Menlo');
+    expect(Number.parseFloat(darkAppearance?.host.fontSize ?? '')).toBeCloseTo(15.6);
+    await debugAt('terminal-appearance-dark');
+
+    const currentPanel = $('.terminal-panel');
+    await currentPanel.$('button[aria-label="ターミナルの操作"]').click();
+    const menu = $('[role="menu"]');
+    const remove = menu.$('button=ターミナルを削除');
+    await remove.waitForClickable();
+    await remove.click();
+    await browser.acceptAlert().catch(() => undefined);
+    await expect($('.terminal-panel')).not.toExist();
   });
 
   it('defers soft diffs and keeps hard diffs unavailable', async () => {

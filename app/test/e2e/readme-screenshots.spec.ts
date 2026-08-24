@@ -7,11 +7,16 @@ import {
   debugAt,
   openRepository,
   resetApp,
-  saveScreenshotSizes,
+  saveScreenshot,
   selectSetting,
   type ScreenshotAppearance,
 } from './support/app.js';
-import { createFixtureDirectory, removeFixture, runGit } from './support/fixtures.js';
+import {
+  createFixtureDirectory,
+  removeFixture,
+  runGit,
+  writeExecutableRepositoryFile,
+} from './support/fixtures.js';
 import { copyE2EShowcaseRepository } from './support/showcaseRepository.js';
 
 const screenshotMode = process.env.STELLA_TEST_MODE === 'scr';
@@ -92,27 +97,19 @@ async function prepareDiffScreenshot(): Promise<void> {
   await expect($('.change-groups')).toHaveElementClass('is-stage-hidden');
   await expect($('.stage-toggle')).not.toExist();
 
-  await $('button.change-row[aria-label$="src/teams/angels/shohei-ohtani.ts"]').click();
-  await browser.execute(() => {
-    document
-      .querySelector<HTMLButtonElement>(
-        'button.change-row[aria-label$="src/teams/dodgers/shohei-ohtani.ts"]',
-      )
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
-  });
-  await browser.waitUntil(
-    async () =>
-      (await browser.execute(
-        () => document.querySelectorAll('button.change-row[aria-pressed="true"]').length,
-      )) === 2,
-    { timeout: 10_000, timeoutMsg: '移籍前後のファイルを同時選択できませんでした。' },
-  );
+  const records = $('button.change-row[aria-label$="src/records.ts"]');
+  await records.click();
+  await expect(records).toHaveAttribute('aria-current', 'true');
   await waitForDiff();
   await waitForAddedAndDeletedLines();
 }
 
 async function withReadmeRepository(
-  run: (repositoryPath: string, appearance: ScreenshotAppearance) => Promise<void>,
+  run: (
+    repositoryPath: string,
+    appearance: ScreenshotAppearance,
+    fixtureRoot: string,
+  ) => Promise<void>,
 ): Promise<void> {
   if (!screenshotMode) return;
   const fixtureRoot = await createFixtureDirectory('readme-screenshots');
@@ -127,7 +124,7 @@ async function withReadmeRepository(
       // oxlint-disable-next-line no-await-in-loop
       await openRepository(repositoryPath);
       // oxlint-disable-next-line no-await-in-loop
-      await run(repositoryPath, appearance);
+      await run(repositoryPath, appearance, fixtureRoot);
     }
   } finally {
     await removeFixture(fixtureRoot);
@@ -139,9 +136,16 @@ describe('README用スクリーンショット', () => {
     await withReadmeRepository(async (_repositoryPath, appearance) => {
       await $('button=履歴').click();
       await expect($('.history-view')).toBeDisplayed();
-      const worldSeries = $('.history-commit-item > .commit-row');
-      await worldSeries.waitForClickable({ timeout: 20_000 });
-      await worldSeries.click();
+      const worldSeriesSelected = await browser.execute(() => {
+        const row = [
+          ...document.querySelectorAll<HTMLButtonElement>('.history-commit-item > .commit-row'),
+        ].find((candidate) =>
+          candidate.textContent?.includes('feat: ドジャースがワールドシリーズ2連覇'),
+        );
+        row?.click();
+        return Boolean(row);
+      });
+      expect(worldSeriesSelected).toBe(true);
       await expect($('.commit-detail-pane')).toHaveText(
         expect.stringContaining('feat: ドジャースがワールドシリーズ2連覇'),
       );
@@ -152,22 +156,30 @@ describe('README用スクリーンショット', () => {
       await waitForAddedAndDeletedLines();
       await blurActiveElement();
       await debugAt('history');
-      await saveScreenshotSizes(outputDirectory, appearance, join('history', 'history.png'));
+      await saveScreenshot(outputDirectory, appearance, join('history', 'history.png'));
     });
   });
 
   it('差分を撮影する', async function () {
-    await withReadmeRepository(async (_repositoryPath, appearance) => {
-      await prepareDiffScreenshot();
-      await expect($('.diff-view')).toBeDisplayed();
-      await blurActiveElement();
-      await debugAt('diff-screenshot');
-      await saveScreenshotSizes(outputDirectory, appearance, join('diff', 'diff.png'));
-    });
-  });
+    await withReadmeRepository(async (_repositoryPath, appearance, fixtureRoot) => {
+      const terminalShell = '.stella-readme-terminal-shell';
+      await writeExecutableRepositoryFile(
+        fixtureRoot,
+        terminalShell,
+        `#!/bin/sh
+printf '\\033]0;zsh\\007'
+printf 'major-league-baseball %% '
+trap 'exit 0' TERM
+read -r _ || exit 0
+`,
+      );
+      await $('button[aria-label="設定"]').click();
+      await $('button[data-settings-category="terminal"]').click();
+      const shell = $('input[name="terminal-shell"]');
+      await shell.setValue(join(fixtureRoot, terminalShell));
+      await browser.keys(['Enter']);
+      await $('button=差分').click();
 
-  it('エディタを撮影する', async function () {
-    await withReadmeRepository(async (_repositoryPath, appearance) => {
       await prepareDiffScreenshot();
       const dodgersRoster = $(
         'button.change-row[aria-label$="src/teams/dodgers/shohei-ohtani.ts"]',
@@ -206,17 +218,33 @@ describe('README用スクリーンショット', () => {
         'src/teams/dodgers/shohei-ohtani.tsを編集',
       );
       await expect(editor.$('.cm-activeLineGutter')).toHaveText('17');
-      await debugAt('editor');
-      await saveScreenshotSizes(outputDirectory, appearance, join('diff', 'editor.png'));
+
+      try {
+        await browser.keys(['Meta', 'j']);
+        await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+        await $('.terminal-host .xterm').waitForDisplayed({ timeout: 20_000 });
+        await expect($('.terminal-tab-name')).toHaveText('zsh');
+        // OSCタイトルの反映後、同じ出力に含まれるWebGL描画の完了を待つ。
+        await browser.pause(250);
+        await blurActiveElement();
+        await debugAt('diff-editor-terminal');
+        await saveScreenshot(outputDirectory, appearance, join('diff', 'diff.png'));
+      } finally {
+        await $('.terminal-host .xterm-helper-textarea').click();
+        await browser.keys(['Enter']);
+        await $('.terminal-panel').waitForExist({ reverse: true, timeout: 20_000 });
+      }
     });
   });
 
   it('活動を撮影する', async function () {
     await withReadmeRepository(async (repositoryPath, appearance) => {
       // 基底フィクスチャの日付に時計を固定し、撮影時刻による画像差分を防ぐ。
-      const screenshotNow = new Date(
-        (await runGit(repositoryPath, ['log', '-1', '--format=%cI'])).trim(),
-      ).toISOString();
+      const commitDates = (await runGit(repositoryPath, ['log', '--all', '--format=%cI']))
+        .trim()
+        .split('\n')
+        .map((value) => Date.parse(value));
+      const screenshotNow = new Date(Math.max(...commitDates)).toISOString();
       await browser.execute((now) => {
         const fixedTime = Date.parse(now);
         window.Date = new Proxy(Date, {
@@ -267,21 +295,14 @@ describe('README用スクリーンショット', () => {
       );
       await $('.activity-chart .recharts-surface').waitForDisplayed({ timeout: 10_000 });
       await browser.pause(1_000);
-      await browser.waitUntil(
-        async () =>
-          browser.execute(() => {
-            const bars = [
-              ...document.querySelectorAll<SVGPathElement>('.activity-chart .recharts-rectangle'),
-            ];
-            const heights = bars.map((bar) => bar.getBoundingClientRect().height);
-            return (
-              heights.length === 13 &&
-              heights.every((height) => height > 1) &&
-              heights.at(-1)! > heights[0]! * 10
-            );
-          }),
-        { timeout: 10_000, timeoutMsg: '右肩上がりのコミットグラフが描画されませんでした。' },
+      const barHeights = await browser.execute(() =>
+        [...document.querySelectorAll<SVGPathElement>('.activity-chart .recharts-rectangle')].map(
+          (bar) => bar.getBoundingClientRect().height,
+        ),
       );
+      expect(barHeights).toHaveLength(13);
+      expect(barHeights.every((height) => height > 0)).toBe(true);
+      expect(barHeights.at(-1)).toBeGreaterThan(barHeights[0]! * 10);
       await browser.execute(() => {
         const accent = getComputedStyle(document.documentElement)
           .getPropertyValue('--accent')
@@ -292,7 +313,7 @@ describe('README用スクリーンショット', () => {
       });
       await blurActiveElement();
       await debugAt('activity');
-      await saveScreenshotSizes(outputDirectory, appearance, join('activity', 'activity.png'));
+      await saveScreenshot(outputDirectory, appearance, join('activity', 'activity.png'));
     });
   });
 
@@ -305,7 +326,7 @@ describe('README用スクリーンショット', () => {
       await expect($('#settings-category-editor-title')).toBeDisplayed();
       await blurActiveElement();
       await debugAt('settings');
-      await saveScreenshotSizes(outputDirectory, appearance, join('settings', 'settings.png'));
+      await saveScreenshot(outputDirectory, appearance, join('settings', 'settings.png'));
     });
   });
 });

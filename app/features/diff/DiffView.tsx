@@ -16,6 +16,7 @@ import {
   GitCommitHorizontal,
   Pencil,
   RefreshCw,
+  SquareTerminal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -57,12 +58,20 @@ import {
 import { ImageDiffPreview, ImagePreviewToggle } from './ImageDiffPreview';
 import {
   DEFAULT_EDITOR_WRAP_COLUMN,
+  DIFF_LEFT_PANE_MIN_WIDTH,
   LEFT_PANE_MAX_WIDTH,
   LEFT_PANE_MIN_WIDTH,
   type DiffFileListDisplay,
   type PaneWidths,
 } from '../../persistence/preferences';
+import type { CodeFont, FontSize } from '../../theme/typography';
 import { PaneResizer } from '../../ui/PaneResizer';
+import type {
+  PersistedRepositoryTerminal,
+  TerminalPreferences,
+} from '../../persistence/preferences';
+import { TerminalPanel, type TerminalMetadataChange } from '../terminal/TerminalPanel';
+import { createTerminalState } from '../terminal/terminalSession';
 import { Dialog, DialogFooter, DialogHeader } from '../../ui/Dialog';
 import { FileStatusIcon } from '../../ui/FileStatusIcon';
 import {
@@ -80,6 +89,41 @@ import { DiffFileList, type StageTransitionRequest } from './DiffFileList';
 import { FileActionMenu, type FileActionKind, type FileActionMenuPoint } from './FileActionMenu';
 import { FileEditorSurface, type FileEditorSaveInput } from './FileEditorSurface';
 import { FileViewModeToggle } from './FileViewModeToggle';
+
+const TERMINAL_RIGHT_MIN_WIDTH = 320;
+const TERMINAL_RIGHT_MAX_WIDTH = 640;
+const TERMINAL_DETAIL_MIN_WIDTH = 320;
+const TERMINAL_LAYOUT_DIVIDERS = 2;
+
+function resolveTerminalRightWidths(
+  width: number,
+  savedLeft: number,
+  savedRight: number,
+  sidebarVisible = true,
+): { left: number; leftMax: number; right: number; rightMax: number } {
+  if (!sidebarVisible) {
+    const available = Math.max(TERMINAL_RIGHT_MIN_WIDTH, width - TERMINAL_DETAIL_MIN_WIDTH - 1);
+    const right = Math.max(TERMINAL_RIGHT_MIN_WIDTH, Math.min(savedRight, available));
+    return {
+      left: 0,
+      leftMax: 0,
+      right,
+      rightMax: Math.min(TERMINAL_RIGHT_MAX_WIDTH, available),
+    };
+  }
+  const available = Math.max(
+    DIFF_LEFT_PANE_MIN_WIDTH + TERMINAL_RIGHT_MIN_WIDTH,
+    width - TERMINAL_DETAIL_MIN_WIDTH - TERMINAL_LAYOUT_DIVIDERS,
+  );
+  const right = Math.max(TERMINAL_RIGHT_MIN_WIDTH, Math.min(savedRight, available - savedLeft));
+  const left = Math.max(DIFF_LEFT_PANE_MIN_WIDTH, Math.min(savedLeft, available - right));
+  return {
+    left,
+    leftMax: Math.min(LEFT_PANE_MAX_WIDTH, available - right),
+    right,
+    rightMax: Math.min(TERMINAL_RIGHT_MAX_WIDTH, available - left),
+  };
+}
 import { RemoteOperationDialog } from './RemoteOperationDialog';
 
 export interface DiffViewProps {
@@ -100,7 +144,18 @@ export interface DiffViewProps {
   stickyFileHeaders?: boolean | undefined;
   editorLineWrapping?: boolean | undefined;
   editorWrapColumn?: number | undefined;
+  sidebarVisible?: boolean | undefined;
   onPaneWidthsChange: (widths: PaneWidths) => void;
+  terminal?: PersistedRepositoryTerminal | undefined;
+  terminalPreferences?: TerminalPreferences | undefined;
+  codeFont?: CodeFont | undefined;
+  fontSize?: FontSize | undefined;
+  terminalOpen?: boolean | undefined;
+  terminalMaximized?: boolean | undefined;
+  onTerminalChange?: TerminalMetadataChange | undefined;
+  onTerminalPreferencesChange?: ((next: TerminalPreferences) => void) | undefined;
+  onTerminalOpenChange?: ((open: boolean) => void) | undefined;
+  onTerminalMaximizedChange?: ((maximized: boolean) => void) | undefined;
 }
 
 function settleAction(promise: Promise<unknown>): void {
@@ -185,9 +240,39 @@ export function DiffView({
   stickyFileHeaders = false,
   editorLineWrapping = false,
   editorWrapColumn = DEFAULT_EDITOR_WRAP_COLUMN,
+  sidebarVisible = true,
   onPaneWidthsChange,
+  terminal,
+  terminalPreferences,
+  codeFont,
+  fontSize,
+  terminalOpen = false,
+  terminalMaximized = false,
+  onTerminalChange,
+  onTerminalPreferencesChange,
+  onTerminalOpenChange,
+  onTerminalMaximizedChange,
 }: DiffViewProps) {
   const { t, message, formatNumber } = useI18n();
+  const viewRef = useRef<HTMLDivElement>(null);
+  const [viewWidth, setViewWidth] = useState<number>();
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || terminalPreferences?.position !== 'right') return undefined;
+    const update = (): void => {
+      const width = view.getBoundingClientRect().width;
+      if (width > 0) setViewWidth(width);
+    };
+    update();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(update);
+      observer.observe(view);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [terminalPreferences?.position]);
+  const terminalPosition = terminalPreferences?.position ?? 'bottom';
   const initialSelectedEntry =
     repo.changes.find((entry) => entry.path === repo.selectedPath) ?? repo.changes[0];
   const initialSelectedKey = initialSelectedEntry
@@ -1384,6 +1469,21 @@ export function DiffView({
         type="button"
         variant="quiet"
         className="diff-action-button"
+        aria-label={t('terminalToggle')}
+        aria-keyshortcuts="Meta+J"
+        tooltip={t('terminalToggle')}
+        disabled={!terminalPreferences}
+        onClick={() => {
+          if (!terminal) onTerminalChange?.(createTerminalState());
+          onTerminalOpenChange?.(!terminalOpen);
+        }}
+      >
+        <SquareTerminal aria-hidden="true" focusable="false" size={14} />
+      </Button>
+      <Button
+        type="button"
+        variant="quiet"
+        className="diff-action-button"
         aria-label={t('commit')}
         aria-haspopup="dialog"
         aria-expanded={commitDialogOpen}
@@ -1587,14 +1687,25 @@ export function DiffView({
     );
   };
 
+  const terminalRightWidths =
+    terminalOpen && terminalPosition === 'right' && !terminalMaximized && viewWidth
+      ? resolveTerminalRightWidths(
+          viewWidth,
+          paneWidths.left,
+          terminal?.rightWidth ?? 420,
+          sidebarVisible,
+        )
+      : undefined;
+  const displayedLeftWidth =
+    terminalRightWidths?.left ?? Math.max(LEFT_PANE_MIN_WIDTH, paneWidths.left);
   const paneStyle: CSSProperties & { '--left-pane': string; '--right-pane': string } = {
-    '--left-pane': `${Math.max(LEFT_PANE_MIN_WIDTH, paneWidths.left)}px`,
+    '--left-pane': `${displayedLeftWidth}px`,
     '--right-pane': `${paneWidths.right}px`,
   };
 
   return (
     <>
-      <div className="three-pane diff-view diff-two-pane" style={paneStyle}>
+      <div ref={viewRef} className="three-pane diff-view diff-two-pane" style={paneStyle}>
         <aside className="pane diff-list-pane diff-sidebar-pane" aria-label={t('diff')}>
           {pullResolution}
           <section className="diff-files-scroll-region" aria-label={t('changedFiles')}>
@@ -1684,379 +1795,416 @@ export function DiffView({
         </aside>
         <PaneResizer
           label={t('diffListWidth')}
-          value={Math.max(LEFT_PANE_MIN_WIDTH, paneWidths.left)}
+          value={displayedLeftWidth}
           direction="growRight"
-          min={LEFT_PANE_MIN_WIDTH}
-          max={LEFT_PANE_MAX_WIDTH}
+          min={terminalRightWidths ? DIFF_LEFT_PANE_MIN_WIDTH : LEFT_PANE_MIN_WIDTH}
+          max={terminalRightWidths?.leftMax ?? LEFT_PANE_MAX_WIDTH}
           onChange={(left) => onPaneWidthsChange({ ...paneWidths, left })}
         />
 
-        {editingTarget && editingEntry && fileDocument ? (
-          <FileEditorSurface
-            key={`${repo.repoId}:${editingTarget.path}`}
-            document={fileDocument}
-            entry={editingEntry}
-            busy={busy}
-            externalStateChanged={fileEditorExternalStateChanged}
-            lineWrapping={editorLineWrapping}
-            wrapColumn={editorWrapColumn}
-            initialScrollLine={editingTarget.initialScrollLine}
-            displayRequestRef={fileDisplayRequestRef}
-            leadingHeaderActions={
-              visibleImagePreviewShown ? (
-                <ImagePreviewToggle
-                  pressed={visibleImagePreviewPressed}
-                  disabled
-                  onPressedChange={(pressed) => setImagePreviewEnabled(visibleImageKey, pressed)}
-                />
-              ) : null
-            }
-            headerActions={
-              <FileActionMenu
-                path={editingEntry.path}
-                selectedPaths={[editingEntry.path]}
-                open={detailFileMenuOpen}
-                disabled={busy}
-                editing
-                renameDisabled={Boolean(operationActionDisabledReason) || unsavedDirty}
-                openDisabled={Boolean(operationActionDisabledReason) || unsavedDirty}
-                revealDisabled={editingEntry.status === 'deleted'}
-                discardDisabled={
-                  Boolean(operationActionDisabledReason) ||
-                  unsavedDirty ||
-                  editingEntry.area !== 'unstaged'
-                }
-                deleteDisabled={Boolean(operationActionDisabledReason) || unsavedDirty}
-                imagePreview={
-                  visibleImagePreviewShown
-                    ? {
-                        pressed: visibleImagePreviewPressed,
-                        disabled: true,
-                        onPressedChange: (pressed) =>
-                          setImagePreviewEnabled(visibleImageKey, pressed),
+        <div
+          className={`diff-right-area${terminalOpen && terminalPosition === 'right' && !terminalMaximized ? ' is-terminal-right' : ''}`}
+        >
+          {(!terminalOpen || !terminalMaximized) &&
+            (editingTarget && editingEntry && fileDocument ? (
+              <FileEditorSurface
+                key={`${repo.repoId}:${editingTarget.path}`}
+                document={fileDocument}
+                entry={editingEntry}
+                busy={busy}
+                externalStateChanged={fileEditorExternalStateChanged}
+                lineWrapping={editorLineWrapping}
+                wrapColumn={editorWrapColumn}
+                initialScrollLine={editingTarget.initialScrollLine}
+                displayRequestRef={fileDisplayRequestRef}
+                leadingHeaderActions={
+                  visibleImagePreviewShown ? (
+                    <ImagePreviewToggle
+                      pressed={visibleImagePreviewPressed}
+                      disabled
+                      onPressedChange={(pressed) =>
+                        setImagePreviewEnabled(visibleImageKey, pressed)
                       }
-                    : undefined
+                    />
+                  ) : null
                 }
-                persistentTrigger
-                onOpenChange={(open) => {
-                  setDetailFileMenuOpen(open);
-                  if (!open) setDetailFileMenuContextPoint(undefined);
-                }}
-                onTriggerOpen={() => setDetailFileMenuContextPoint(undefined)}
-                onAction={(fileAction) => runFileAction([editingEntry], fileAction)}
+                headerActions={
+                  <FileActionMenu
+                    path={editingEntry.path}
+                    selectedPaths={[editingEntry.path]}
+                    open={detailFileMenuOpen}
+                    disabled={busy}
+                    editing
+                    renameDisabled={Boolean(operationActionDisabledReason) || unsavedDirty}
+                    openDisabled={Boolean(operationActionDisabledReason) || unsavedDirty}
+                    revealDisabled={editingEntry.status === 'deleted'}
+                    discardDisabled={
+                      Boolean(operationActionDisabledReason) ||
+                      unsavedDirty ||
+                      editingEntry.area !== 'unstaged'
+                    }
+                    deleteDisabled={Boolean(operationActionDisabledReason) || unsavedDirty}
+                    imagePreview={
+                      visibleImagePreviewShown
+                        ? {
+                            pressed: visibleImagePreviewPressed,
+                            disabled: true,
+                            onPressedChange: (pressed) =>
+                              setImagePreviewEnabled(visibleImageKey, pressed),
+                          }
+                        : undefined
+                    }
+                    persistentTrigger
+                    onOpenChange={(open) => {
+                      setDetailFileMenuOpen(open);
+                      if (!open) setDetailFileMenuContextPoint(undefined);
+                    }}
+                    onTriggerOpen={() => setDetailFileMenuContextPoint(undefined)}
+                    onAction={(fileAction) => runFileAction([editingEntry], fileAction)}
+                  />
+                }
+                onDisplay={completeDisplayExit}
+                onSave={saveFile}
+                onReload={reloadEditedFile}
+                onSaved={handleFileSaved}
+                onDirtyChange={setFileEditorDirty}
+                onLeaveHandleChange={handleUnsavedLeaveHandleChange}
               />
-            }
-            onDisplay={completeDisplayExit}
-            onSave={saveFile}
-            onReload={reloadEditedFile}
-            onSaved={handleFileSaved}
-            onDirtyChange={setFileEditorDirty}
-            onLeaveHandleChange={handleUnsavedLeaveHandleChange}
-          />
-        ) : effectiveConflict && !multipleFilesSelected ? (
-          <main className="pane conflict-pane-span diff-content-pane">
-            <ConflictSurface
-              key={`${effectiveConflict.repoId}:${effectiveConflict.path}`}
-              document={effectiveConflict}
-              actions={conflictActions}
-              externalStateChanged={conflictMissingFromSnapshot}
-              lineWrapping={editorLineWrapping}
-              wrapColumn={editorWrapColumn}
-              onError={reportRuntimeError}
-              onDirtyChange={handleConflictDirtyChange}
-              onLeaveHandleChange={handleUnsavedLeaveHandleChange}
-              diffStyle={diffStyle}
-              onResolved={() => {
-                setConflict(undefined);
-                handleConflictDirtyChange(false);
-              }}
-            />
-          </main>
-        ) : (
-          <main
-            className={`pane diff-pane diff-content-pane${stickyFileHeaders ? '' : ' has-static-file-headers'}`}
-            aria-label={multipleFilesSelected || !displayedSelected ? t('diff') : undefined}
-            aria-labelledby={
-              !multipleFilesSelected && displayedSelected ? 'selected-file-title' : undefined
-            }
-          >
-            {displayedSelected && !multipleFilesSelected
-              ? renderDiffFileHeader({
-                  entry: displayedSelected,
-                  binary: Boolean(visibleDiff?.binary),
-                  ...(visibleDiffCollapsed ? { collapsed: true } : {}),
-                  ...(visibleDiffProfile?.softLimitExceeded
-                    ? { controlsId: 'selected-file-diff-body' }
-                    : {}),
-                  ...(visibleDiffProfile?.softLimitExceeded && !visibleDiff?.truncated
-                    ? {
-                        onToggle: () =>
-                          setExpandedSingleDiffId((current) =>
-                            current === visibleDiff?.diffId ? undefined : visibleDiff?.diffId,
-                          ),
-                      }
-                    : {}),
-                  ...(visibleImagePreviewShown && visibleDiffDisplayable
-                    ? {
-                        imagePreview: {
-                          pressed: visibleImagePreviewPressed,
-                          disabled: visibleImageUnavailable,
-                          onPressedChange: (pressed: boolean) =>
-                            setImagePreviewEnabled(visibleImageKey, pressed),
-                        },
-                      }
-                    : {}),
-                  menuOpen: detailFileMenuOpen,
-                  menuContextPoint: detailFileMenuContextPoint,
-                  titleId: 'selected-file-title',
-                  onMenuOpenChange: setDetailFileMenuOpen,
-                  onMenuContextPointChange: setDetailFileMenuContextPoint,
-                })
-              : null}
-            <div id={multipleFilesSelected ? undefined : 'selected-file-diff-body'}>
-              {operationActionDisabledReason ? (
-                <p id="diff-operation-action-reason" className="sr-only">
-                  {operationActionDisabledReason}
-                </p>
-              ) : null}
-              {error ? (
-                <div className="inline-alert error" role="alert">
-                  <WorkspaceErrorDetails error={error} />
-                </div>
-              ) : null}
-              {repo.changes.length === 0 ? <p className="diff-empty-state">{t('noDiff')}</p> : null}
-              {multipleFilesSelected ? (
-                <div className="multi-diff-list">
-                  {multiDiffs.map((document) => {
-                    const entry = selectedFileEntries.find(
-                      (candidate) =>
-                        candidate.path === document.path && candidate.area === document.area,
-                    ) ?? {
-                      path: document.path,
-                      area: document.area,
-                      status: document.binary ? ('binary' as const) : ('modified' as const),
-                    };
-                    const itemKey = `${document.area}:${document.path}`;
-                    const imageKey = itemKey;
-                    const imageProbeKey = `${itemKey}:${document.diffId}`;
-                    const collapsed = collapsedMultiDiffKeys.has(itemKey);
-                    const deferred = multiDiffsSoftLimited && collapsed;
-                    const displayable = !document.truncated && !deferred;
-                    const imageCandidate = displayable
-                      ? imageDiffCandidates(document.patch, document.diffId).find(
-                          (candidate) => candidate.path === document.path,
-                        )
-                      : undefined;
-                    const target = imageCandidate
-                      ? imageTarget(document, imageCandidate)
-                      : undefined;
-                    const imageProbeResult = imageProbeResults.get(imageProbeKey);
-                    const imageProbePending = Boolean(
-                      target && imageCandidate && imageProbeResult === undefined,
-                    );
-                    const imageUnavailable = imageProbeResult === false;
-                    const imagePreviewShown = imagePreviewToggleAvailable(document.path);
-                    const imagePreviewEnabled = Boolean(
-                      target &&
-                      imageCandidate &&
-                      imageProbeResult !== false &&
-                      (!imagePreviewShown || !disabledImagePreviewKeys.has(imageKey)),
-                    );
-                    const toggle = () => {
-                      setCollapsedMultiDiffKeys((current) => {
-                        const next = new Set(current);
-                        if (next.has(itemKey)) next.delete(itemKey);
-                        else next.add(itemKey);
-                        return next;
-                      });
-                    };
-                    const header = renderDiffFileHeader({
-                      entry,
-                      binary: Boolean(document.binary),
-                      ...(imagePreviewShown && displayable
+            ) : effectiveConflict && !multipleFilesSelected ? (
+              <main className="pane conflict-pane-span diff-content-pane">
+                <ConflictSurface
+                  key={`${effectiveConflict.repoId}:${effectiveConflict.path}`}
+                  document={effectiveConflict}
+                  actions={conflictActions}
+                  externalStateChanged={conflictMissingFromSnapshot}
+                  lineWrapping={editorLineWrapping}
+                  wrapColumn={editorWrapColumn}
+                  onError={reportRuntimeError}
+                  onDirtyChange={handleConflictDirtyChange}
+                  onLeaveHandleChange={handleUnsavedLeaveHandleChange}
+                  diffStyle={diffStyle}
+                  onResolved={() => {
+                    setConflict(undefined);
+                    handleConflictDirtyChange(false);
+                  }}
+                />
+              </main>
+            ) : (
+              <main
+                className={`pane diff-pane diff-content-pane${stickyFileHeaders ? '' : ' has-static-file-headers'}`}
+                aria-label={multipleFilesSelected || !displayedSelected ? t('diff') : undefined}
+                aria-labelledby={
+                  !multipleFilesSelected && displayedSelected ? 'selected-file-title' : undefined
+                }
+              >
+                {displayedSelected && !multipleFilesSelected
+                  ? renderDiffFileHeader({
+                      entry: displayedSelected,
+                      binary: Boolean(visibleDiff?.binary),
+                      ...(visibleDiffCollapsed ? { collapsed: true } : {}),
+                      ...(visibleDiffProfile?.softLimitExceeded
+                        ? { controlsId: 'selected-file-diff-body' }
+                        : {}),
+                      ...(visibleDiffProfile?.softLimitExceeded && !visibleDiff?.truncated
+                        ? {
+                            onToggle: () =>
+                              setExpandedSingleDiffId((current) =>
+                                current === visibleDiff?.diffId ? undefined : visibleDiff?.diffId,
+                              ),
+                          }
+                        : {}),
+                      ...(visibleImagePreviewShown && visibleDiffDisplayable
                         ? {
                             imagePreview: {
-                              pressed: imagePreviewEnabled,
-                              disabled: imageUnavailable,
+                              pressed: visibleImagePreviewPressed,
+                              disabled: visibleImageUnavailable,
                               onPressedChange: (pressed: boolean) =>
-                                setImagePreviewEnabled(imageKey, pressed),
+                                setImagePreviewEnabled(visibleImageKey, pressed),
                             },
                           }
                         : {}),
-                      ...(document.truncated ? {} : { collapsed }),
-                      ...(document.truncated
-                        ? {}
-                        : { controlsId: `multi-diff-body-${document.diffId}` }),
-                      menuOpen: multiDetailFileMenuKey === itemKey,
-                      menuContextPoint:
-                        multiDetailFileMenuContext?.key === itemKey
-                          ? multiDetailFileMenuContext.point
-                          : undefined,
-                      ...(document.truncated ? {} : { onToggle: toggle }),
-                      onMenuOpenChange: (open) =>
-                        setMultiDetailFileMenuKey(open ? itemKey : undefined),
-                      onMenuContextPointChange: (point) =>
-                        setMultiDetailFileMenuContext(point ? { key: itemKey, point } : undefined),
-                    });
-                    const multiHunkAction = createHunkAction(document, entry, false);
-                    return (
-                      <section
-                        key={`${document.area}:${document.path}:${document.diffId}`}
-                        className={`${document.binary ? 'multi-diff-binary' : 'multi-diff-item'}${
-                          collapsed ? ' is-collapsed' : ''
-                        }`}
-                      >
-                        {header}
-                        <div id={`multi-diff-body-${document.diffId}`}>
-                          {document.truncated ? (
-                            <output className="inline-alert warning">
-                              {t('diffTruncatedFileAction')}
-                            </output>
-                          ) : collapsed && multiDiffsSoftLimited ? (
-                            <output className="inline-alert warning">
-                              {t('diffDisplayLimit')}
-                            </output>
-                          ) : null}
-                          {!collapsed &&
+                      menuOpen: detailFileMenuOpen,
+                      menuContextPoint: detailFileMenuContextPoint,
+                      titleId: 'selected-file-title',
+                      onMenuOpenChange: setDetailFileMenuOpen,
+                      onMenuContextPointChange: setDetailFileMenuContextPoint,
+                    })
+                  : null}
+                <div id={multipleFilesSelected ? undefined : 'selected-file-diff-body'}>
+                  {operationActionDisabledReason ? (
+                    <p id="diff-operation-action-reason" className="sr-only">
+                      {operationActionDisabledReason}
+                    </p>
+                  ) : null}
+                  {error ? (
+                    <div className="inline-alert error" role="alert">
+                      <WorkspaceErrorDetails error={error} />
+                    </div>
+                  ) : null}
+                  {repo.changes.length === 0 ? (
+                    <p className="diff-empty-state">{t('noDiff')}</p>
+                  ) : null}
+                  {multipleFilesSelected ? (
+                    <div className="multi-diff-list">
+                      {multiDiffs.map((document) => {
+                        const entry = selectedFileEntries.find(
+                          (candidate) =>
+                            candidate.path === document.path && candidate.area === document.area,
+                        ) ?? {
+                          path: document.path,
+                          area: document.area,
+                          status: document.binary ? ('binary' as const) : ('modified' as const),
+                        };
+                        const itemKey = `${document.area}:${document.path}`;
+                        const imageKey = itemKey;
+                        const imageProbeKey = `${itemKey}:${document.diffId}`;
+                        const collapsed = collapsedMultiDiffKeys.has(itemKey);
+                        const deferred = multiDiffsSoftLimited && collapsed;
+                        const displayable = !document.truncated && !deferred;
+                        const imageCandidate = displayable
+                          ? imageDiffCandidates(document.patch, document.diffId).find(
+                              (candidate) => candidate.path === document.path,
+                            )
+                          : undefined;
+                        const target = imageCandidate
+                          ? imageTarget(document, imageCandidate)
+                          : undefined;
+                        const imageProbeResult = imageProbeResults.get(imageProbeKey);
+                        const imageProbePending = Boolean(
+                          target && imageCandidate && imageProbeResult === undefined,
+                        );
+                        const imageUnavailable = imageProbeResult === false;
+                        const imagePreviewShown = imagePreviewToggleAvailable(document.path);
+                        const imagePreviewEnabled = Boolean(
                           target &&
                           imageCandidate &&
-                          (imagePreviewEnabled || imageProbePending) ? (
-                            <ImageDiffPreview
-                              adapter={adapter}
-                              repoId={repo.repoId}
-                              target={target}
-                              candidate={imageCandidate}
-                              layout={imagePreviewLayout}
-                              hidden={imageProbePending}
-                              onProbeResult={(previewable) =>
-                                setImageProbeResult(imageProbeKey, previewable)
+                          imageProbeResult !== false &&
+                          (!imagePreviewShown || !disabledImagePreviewKeys.has(imageKey)),
+                        );
+                        const toggle = () => {
+                          setCollapsedMultiDiffKeys((current) => {
+                            const next = new Set(current);
+                            if (next.has(itemKey)) next.delete(itemKey);
+                            else next.add(itemKey);
+                            return next;
+                          });
+                        };
+                        const header = renderDiffFileHeader({
+                          entry,
+                          binary: Boolean(document.binary),
+                          ...(imagePreviewShown && displayable
+                            ? {
+                                imagePreview: {
+                                  pressed: imagePreviewEnabled,
+                                  disabled: imageUnavailable,
+                                  onPressedChange: (pressed: boolean) =>
+                                    setImagePreviewEnabled(imageKey, pressed),
+                                },
                               }
-                            />
-                          ) : null}
-                          {document.binary ? (
-                            !imagePreviewEnabled && !imageProbePending && !collapsed ? (
-                              <p className="empty-state-small">{t('binaryWholeFileOnly')}</p>
-                            ) : null
-                          ) : displayable && !imagePreviewEnabled ? (
-                            <DiffSurface
-                              source={
-                                document.tooLarge || patchContainsMultipleFiles(document.patch)
-                                  ? {
-                                      kind: 'codeView',
-                                      patch: document.patch,
-                                      cacheKey: document.diffId,
-                                    }
-                                  : {
-                                      kind: 'patch',
-                                      patch: document.patch,
-                                      path: document.path,
-                                      cacheKey: document.diffId,
-                                    }
-                              }
-                              diffStyle={diffStyle}
-                              lineWrapping={editorLineWrapping}
-                              wrapColumn={editorWrapColumn}
-                              performanceMode={
-                                Boolean(document.tooLarge) ||
-                                multiDiffsSoftLimited ||
-                                profileDiffPatch(document.patch, document.truncated).performanceMode
-                              }
-                              collapsed={collapsed}
-                              {...(multiHunkAction ? { hunkAction: multiHunkAction } : {})}
-                              ariaLabel={t('fileDiffAria', { path: document.path })}
-                            />
-                          ) : null}
-                        </div>
-                      </section>
-                    );
-                  })}
+                            : {}),
+                          ...(document.truncated ? {} : { collapsed }),
+                          ...(document.truncated
+                            ? {}
+                            : { controlsId: `multi-diff-body-${document.diffId}` }),
+                          menuOpen: multiDetailFileMenuKey === itemKey,
+                          menuContextPoint:
+                            multiDetailFileMenuContext?.key === itemKey
+                              ? multiDetailFileMenuContext.point
+                              : undefined,
+                          ...(document.truncated ? {} : { onToggle: toggle }),
+                          onMenuOpenChange: (open) =>
+                            setMultiDetailFileMenuKey(open ? itemKey : undefined),
+                          onMenuContextPointChange: (point) =>
+                            setMultiDetailFileMenuContext(
+                              point ? { key: itemKey, point } : undefined,
+                            ),
+                        });
+                        const multiHunkAction = createHunkAction(document, entry, false);
+                        return (
+                          <section
+                            key={`${document.area}:${document.path}:${document.diffId}`}
+                            className={`${document.binary ? 'multi-diff-binary' : 'multi-diff-item'}${
+                              collapsed ? ' is-collapsed' : ''
+                            }`}
+                          >
+                            {header}
+                            <div id={`multi-diff-body-${document.diffId}`}>
+                              {document.truncated ? (
+                                <output className="inline-alert warning">
+                                  {t('diffTruncatedFileAction')}
+                                </output>
+                              ) : collapsed && multiDiffsSoftLimited ? (
+                                <output className="inline-alert warning">
+                                  {t('diffDisplayLimit')}
+                                </output>
+                              ) : null}
+                              {!collapsed &&
+                              target &&
+                              imageCandidate &&
+                              (imagePreviewEnabled || imageProbePending) ? (
+                                <ImageDiffPreview
+                                  adapter={adapter}
+                                  repoId={repo.repoId}
+                                  target={target}
+                                  candidate={imageCandidate}
+                                  layout={imagePreviewLayout}
+                                  hidden={imageProbePending}
+                                  onProbeResult={(previewable) =>
+                                    setImageProbeResult(imageProbeKey, previewable)
+                                  }
+                                />
+                              ) : null}
+                              {document.binary ? (
+                                !imagePreviewEnabled && !imageProbePending && !collapsed ? (
+                                  <p className="empty-state-small">{t('binaryWholeFileOnly')}</p>
+                                ) : null
+                              ) : displayable && !imagePreviewEnabled ? (
+                                <DiffSurface
+                                  source={
+                                    document.tooLarge || patchContainsMultipleFiles(document.patch)
+                                      ? {
+                                          kind: 'codeView',
+                                          patch: document.patch,
+                                          cacheKey: document.diffId,
+                                        }
+                                      : {
+                                          kind: 'patch',
+                                          patch: document.patch,
+                                          path: document.path,
+                                          cacheKey: document.diffId,
+                                        }
+                                  }
+                                  diffStyle={diffStyle}
+                                  lineWrapping={editorLineWrapping}
+                                  wrapColumn={editorWrapColumn}
+                                  performanceMode={
+                                    Boolean(document.tooLarge) ||
+                                    multiDiffsSoftLimited ||
+                                    profileDiffPatch(document.patch, document.truncated)
+                                      .performanceMode
+                                  }
+                                  collapsed={collapsed}
+                                  {...(multiHunkAction ? { hunkAction: multiHunkAction } : {})}
+                                  ariaLabel={t('fileDiffAria', { path: document.path })}
+                                />
+                              ) : null}
+                            </div>
+                          </section>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                  {!multipleFilesSelected &&
+                  visibleImageTarget &&
+                  visibleImageCandidate &&
+                  (visibleImagePreviewEnabled || visibleImageProbePending) ? (
+                    <ImageDiffPreview
+                      adapter={adapter}
+                      repoId={repo.repoId}
+                      target={visibleImageTarget}
+                      candidate={visibleImageCandidate}
+                      layout={imagePreviewLayout}
+                      hidden={visibleImageProbePending}
+                      onProbeResult={(previewable) =>
+                        setImageProbeResult(visibleImageProbeKey, previewable)
+                      }
+                    />
+                  ) : null}
+                  {!multipleFilesSelected &&
+                  visibleDiff?.binary &&
+                  visibleDiffDisplayable &&
+                  !visibleImagePreviewEnabled &&
+                  !visibleImageProbePending ? (
+                    <p className="empty-state-small">{t('binaryWholeFileOnly')}</p>
+                  ) : null}
+                  {!multipleFilesSelected && visibleDiff?.truncated ? (
+                    <output className="inline-alert warning">{t('diffTruncatedFileAction')}</output>
+                  ) : !multipleFilesSelected && visibleDiffCollapsed ? (
+                    <output className="inline-alert warning">{t('diffDisplayLimit')}</output>
+                  ) : null}
+                  {!multipleFilesSelected &&
+                  visibleDiff &&
+                  visibleDiffDisplayable &&
+                  !visibleDiff.binary &&
+                  !visibleImagePreviewEnabled ? (
+                    <DiffSurface
+                      source={
+                        visibleDiff.tooLarge || diffContainsMultipleFiles
+                          ? {
+                              kind: 'codeView',
+                              patch: visibleDiff.patch,
+                              cacheKey: visibleDiff.diffId,
+                            }
+                          : {
+                              kind: 'patch',
+                              patch: visibleDiff.patch,
+                              path: visibleDiff.path,
+                              cacheKey: visibleDiff.diffId,
+                            }
+                      }
+                      selectable={lineSelectionEnabled}
+                      {...(hunkAction ? { hunkAction } : {})}
+                      diffStyle={diffStyle}
+                      lineWrapping={editorLineWrapping}
+                      wrapColumn={editorWrapColumn}
+                      performanceMode={
+                        Boolean(visibleDiff.tooLarge) ||
+                        Boolean(visibleDiffProfile?.performanceMode)
+                      }
+                      initialSelection={restoredDiffSelection}
+                      onSelectionChange={handleSurfaceSelection}
+                      onSelectionContextMenu={(_surfaceSelection, point, text) =>
+                        setSelectionMenuContext({ point, text })
+                      }
+                      onSelectionCopy={(text) => void copySelectedLines(text)}
+                      ariaLabel={t('fileDiffAria', { path: visibleDiff.path })}
+                    />
+                  ) : null}
+                  {!multipleFilesSelected && selection ? (
+                    <RowActionMenu
+                      triggerLabel={t('selectedLines')}
+                      triggerTitle={t('selectedLines')}
+                      menuLabel={t('selectedLines')}
+                      items={selectionMenuItems}
+                      open={selectionMenuContext !== undefined}
+                      disabled={repositoryActionsDisabled}
+                      contextPoint={selectionMenuContext?.point}
+                      contextOnly
+                      onOpenChange={(open) => {
+                        if (!open) setSelectionMenuContext(undefined);
+                      }}
+                      onTriggerOpen={() => undefined}
+                      onAction={runSelectionAction}
+                    />
+                  ) : null}
                 </div>
-              ) : null}
-              {!multipleFilesSelected &&
-              visibleImageTarget &&
-              visibleImageCandidate &&
-              (visibleImagePreviewEnabled || visibleImageProbePending) ? (
-                <ImageDiffPreview
-                  adapter={adapter}
-                  repoId={repo.repoId}
-                  target={visibleImageTarget}
-                  candidate={visibleImageCandidate}
-                  layout={imagePreviewLayout}
-                  hidden={visibleImageProbePending}
-                  onProbeResult={(previewable) =>
-                    setImageProbeResult(visibleImageProbeKey, previewable)
-                  }
-                />
-              ) : null}
-              {!multipleFilesSelected &&
-              visibleDiff?.binary &&
-              visibleDiffDisplayable &&
-              !visibleImagePreviewEnabled &&
-              !visibleImageProbePending ? (
-                <p className="empty-state-small">{t('binaryWholeFileOnly')}</p>
-              ) : null}
-              {!multipleFilesSelected && visibleDiff?.truncated ? (
-                <output className="inline-alert warning">{t('diffTruncatedFileAction')}</output>
-              ) : !multipleFilesSelected && visibleDiffCollapsed ? (
-                <output className="inline-alert warning">{t('diffDisplayLimit')}</output>
-              ) : null}
-              {!multipleFilesSelected &&
-              visibleDiff &&
-              visibleDiffDisplayable &&
-              !visibleDiff.binary &&
-              !visibleImagePreviewEnabled ? (
-                <DiffSurface
-                  source={
-                    visibleDiff.tooLarge || diffContainsMultipleFiles
-                      ? {
-                          kind: 'codeView',
-                          patch: visibleDiff.patch,
-                          cacheKey: visibleDiff.diffId,
-                        }
-                      : {
-                          kind: 'patch',
-                          patch: visibleDiff.patch,
-                          path: visibleDiff.path,
-                          cacheKey: visibleDiff.diffId,
-                        }
-                  }
-                  selectable={lineSelectionEnabled}
-                  {...(hunkAction ? { hunkAction } : {})}
-                  diffStyle={diffStyle}
-                  lineWrapping={editorLineWrapping}
-                  wrapColumn={editorWrapColumn}
-                  performanceMode={
-                    Boolean(visibleDiff.tooLarge) || Boolean(visibleDiffProfile?.performanceMode)
-                  }
-                  initialSelection={restoredDiffSelection}
-                  onSelectionChange={handleSurfaceSelection}
-                  onSelectionContextMenu={(_surfaceSelection, point, text) =>
-                    setSelectionMenuContext({ point, text })
-                  }
-                  onSelectionCopy={(text) => void copySelectedLines(text)}
-                  ariaLabel={t('fileDiffAria', { path: visibleDiff.path })}
-                />
-              ) : null}
-              {!multipleFilesSelected && selection ? (
-                <RowActionMenu
-                  triggerLabel={t('selectedLines')}
-                  triggerTitle={t('selectedLines')}
-                  menuLabel={t('selectedLines')}
-                  items={selectionMenuItems}
-                  open={selectionMenuContext !== undefined}
-                  disabled={repositoryActionsDisabled}
-                  contextPoint={selectionMenuContext?.point}
-                  contextOnly
-                  onOpenChange={(open) => {
-                    if (!open) setSelectionMenuContext(undefined);
-                  }}
-                  onTriggerOpen={() => undefined}
-                  onAction={runSelectionAction}
-                />
-              ) : null}
-            </div>
-          </main>
-        )}
+              </main>
+            ))}
+          {terminalOpen &&
+          terminal &&
+          terminalPreferences &&
+          onTerminalChange &&
+          onTerminalPreferencesChange &&
+          onTerminalOpenChange &&
+          onTerminalMaximizedChange ? (
+            <TerminalPanel
+              repoId={repo.repoId}
+              metadata={terminal}
+              preferences={terminalPreferences}
+              codeFont={codeFont}
+              fontSize={fontSize}
+              maximized={terminalMaximized}
+              position={terminalPosition}
+              rightWidth={terminalRightWidths?.right}
+              rightWidthMax={terminalRightWidths?.rightMax}
+              onMetadataChange={onTerminalChange}
+              onPreferencesChange={onTerminalPreferencesChange}
+              onSizeChange={(size) => onTerminalChange({ ...terminal, ...size })}
+              onMaximizedChange={onTerminalMaximizedChange}
+              onHide={() => onTerminalOpenChange(false)}
+            />
+          ) : null}
+        </div>
         {commitDialogOpen ? (
           <Dialog
             labelledBy="commit-dialog-title"

@@ -1,9 +1,10 @@
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkspaceAdapterError, type WorkspaceAdapter } from './adapters/workspaceAdapter';
+import type { ToolchainStatus } from './adapters/toolchainAdapter';
 import { App, showsOperationProgress } from './App';
 import type {
   ActionPreview,
@@ -14,8 +15,24 @@ import type {
   WorkspaceSnapshot,
 } from './domain/workspace';
 import type { AppUpdateInfo, AppUpdateInstallEvent } from './features/update/appUpdate';
+import * as terminalPanel from './features/terminal/TerminalPanel';
 import { DEFAULT_PREFERENCES, readPreferences, writePreferences } from './persistence/preferences';
 import { conflictDocument, repoSnapshot } from './test/unit/fixtures';
+
+const tauriCoreMock = vi.hoisted(() => ({
+  invoke: vi.fn<(command: string) => Promise<unknown>>(),
+  isTauri: vi.fn<() => boolean>(),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: tauriCoreMock.invoke,
+  isTauri: tauriCoreMock.isTauri,
+}));
+
+afterEach(() => {
+  tauriCoreMock.invoke.mockReset();
+  tauriCoreMock.isTauri.mockReset();
+});
 
 const tauriWindowMock = vi.hoisted(() => ({
   destroy: vi.fn<() => Promise<void>>(async () => undefined),
@@ -49,6 +66,15 @@ const settingsMenuMock = vi.hoisted(() => ({
   }),
 }));
 
+const nativeExitMock = vi.hoisted(() => ({
+  exit: vi.fn<() => Promise<void>>(async () => undefined),
+  handler: undefined as (() => void) | undefined,
+  listen: vi.fn<(handler: () => void) => Promise<() => void>>(async (handler) => {
+    nativeExitMock.handler = handler;
+    return () => undefined;
+  }),
+}));
+
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
     destroy: tauriWindowMock.destroy,
@@ -69,6 +95,11 @@ vi.mock('./features/update/appUpdate', () => ({
 
 vi.mock('./features/settings/settingsMenu', () => ({
   listenForOpenSettings: settingsMenuMock.listen,
+}));
+
+vi.mock('./features/window/nativeExit', () => ({
+  exitApplication: nativeExitMock.exit,
+  listenForNativeExitRequest: nativeExitMock.listen,
 }));
 
 vi.mock('./features/diff/DiffSurface', () => ({ DiffSurface: () => <div>Diff</div> }));
@@ -257,6 +288,227 @@ describe('showsOperationProgress', () => {
 });
 
 describe('App repository attach', () => {
+  it('resets settings without removing repository, draft, activity, or terminal session state', async () => {
+    const user = userEvent.setup();
+    const path = '/tmp/reset-settings';
+    const repo = repoSnapshot({ repoId: 'reset-settings', path });
+    const activity = {
+      id: 'kept-activity',
+      repoId: repo.repoId,
+      repositoryName: 'Kept repository',
+      action: { id: 'actionFetch' as const },
+      summary: { id: 'backendFetchCompleted' as const },
+      status: 'succeeded' as const,
+      startedAt: '2026-08-24T00:00:00.000Z',
+      finishedAt: '2026-08-24T00:00:01.000Z',
+      detailAvailability: 'summaryOnly' as const,
+    };
+    const terminal = {
+      sessions: [{ terminalId: 'first' }, { terminalId: 'second' }],
+      selectedTerminalId: 'second',
+      bottomHeight: 480,
+      rightWidth: 600,
+      splitRatios: { first: 2, second: 1 },
+    };
+    writePreferences({
+      ...DEFAULT_PREFERENCES,
+      appearance: 'dark',
+      fontSize: 120,
+      automaticUpdateChecks: false,
+      diffStyle: 'split',
+      repositoryBasePath: '/tmp/custom-base',
+      registeredRepoPaths: [path],
+      lastSelectedRepoPath: path,
+      repositoryNames: { [path]: 'Kept repository' },
+      repositoryHealthIssues: {
+        [path]: [{ kind: 'remote', remote: 'origin', reason: 'network' }],
+      },
+      commitDrafts: {
+        [path]: {
+          plainMessage: 'kept draft',
+          conventional: { type: 'fix', breaking: false, description: 'kept structured draft' },
+        },
+      },
+      repositoryTerminals: { [path]: terminal },
+    });
+    const toolchainStatus: ToolchainStatus = {
+      activeMode: 'bundled',
+      selectedMode: 'bundled',
+      restartRequired: false,
+      git: { available: true, path: '/app/git', version: 'git', error: null },
+      gitLfs: { available: true, path: '/app/git-lfs', version: 'git-lfs', error: null },
+      gitFlow: { available: true, path: '/app/git-flow', version: 'git-flow', error: null },
+      gpgAvailable: true,
+      ignorePatterns: '.DS_Store\n._*\nThumbs.db\n[Dd]esktop.ini',
+    };
+    const reset = vi.fn<() => Promise<ToolchainStatus>>(async () => toolchainStatus);
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({
+        repos: [repo],
+        selectedRepoId: repo.repoId,
+        activities: [activity],
+      })),
+      query: vi.fn<WorkspaceAdapter['query']>(async (request) =>
+        request.kind === 'repositoryAvailability'
+          ? { kind: 'repositoryAvailability', path: request.path, availability: 'available' }
+          : request.kind === 'snapshot'
+            ? { kind: 'snapshot', snapshot: repo }
+            : { kind: 'activity', entries: [activity] },
+      ),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(
+      <App
+        adapter={adapter}
+        toolchainAdapter={{
+          status: async () => toolchainStatus,
+          setMode: async () => toolchainStatus,
+          setIgnorePatterns: async () => toolchainStatus,
+          reset,
+        }}
+      />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Reset All Settings' }));
+    await user.click(
+      within(screen.getByRole('alertdialog', { name: 'Reset All Settings' })).getByRole('button', {
+        name: 'Reset Settings',
+      }),
+    );
+
+    await waitFor(() => expect(reset).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(readPreferences()).toMatchObject({
+        appearance: DEFAULT_PREFERENCES.appearance,
+        fontSize: DEFAULT_PREFERENCES.fontSize,
+        automaticUpdateChecks: DEFAULT_PREFERENCES.automaticUpdateChecks,
+        diffStyle: DEFAULT_PREFERENCES.diffStyle,
+        registeredRepoPaths: [path],
+        lastSelectedRepoPath: path,
+        repositoryNames: { [path]: 'Kept repository' },
+        repositoryHealthIssues: {
+          [path]: [{ kind: 'remote', remote: 'origin', reason: 'network' }],
+        },
+        commitDrafts: {
+          [path]: {
+            plainMessage: 'kept draft',
+            conventional: { description: 'kept structured draft' },
+          },
+        },
+        repositoryTerminals: {
+          [path]: {
+            sessions: terminal.sessions,
+            selectedTerminalId: 'second',
+            bottomHeight: 240,
+            rightWidth: 420,
+            splitRatios: {},
+          },
+        },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Activity' }));
+    expect((await screen.findAllByText('Fetch completed')).length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole('button', { name: /Current repository Kept repository/u }),
+    ).toBeVisible();
+  });
+
+  it('does not start resetting settings while a toolchain change is pending', async () => {
+    const user = userEvent.setup();
+    const toolchainStatus: ToolchainStatus = {
+      activeMode: 'bundled',
+      selectedMode: 'bundled',
+      restartRequired: false,
+      git: { available: true, path: '/app/git', version: 'git', error: null },
+      gitLfs: { available: true, path: '/app/git-lfs', version: 'git-lfs', error: null },
+      gitFlow: { available: true, path: '/app/git-flow', version: 'git-flow', error: null },
+      gpgAvailable: true,
+      ignorePatterns: '.DS_Store',
+    };
+    let resolveModeChange: ((status: ToolchainStatus) => void) | undefined;
+    const setMode = vi.fn<() => Promise<ToolchainStatus>>(
+      () =>
+        new Promise((resolve) => {
+          resolveModeChange = resolve;
+        }),
+    );
+    const reset = vi.fn<() => Promise<ToolchainStatus>>(async () => toolchainStatus);
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({ repos: [], activities: [] })),
+      query: vi.fn<WorkspaceAdapter['query']>(async () => ({ kind: 'activity', entries: [] })),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(
+      <App
+        adapter={adapter}
+        toolchainAdapter={{
+          status: async () => toolchainStatus,
+          setMode,
+          setIgnorePatterns: async () => toolchainStatus,
+          reset,
+        }}
+      />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Git' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Git Toolchain' }), 'system');
+    await waitFor(() => expect(setMode).toHaveBeenCalledWith('system'));
+
+    await user.click(screen.getByRole('button', { name: 'General' }));
+    const resetButton = screen.getByRole('button', { name: 'Reset All Settings' });
+    expect(resetButton).toBeDisabled();
+    await user.click(resetButton);
+    expect(reset).not.toHaveBeenCalled();
+
+    if (!resolveModeChange) throw new Error('Toolchain mode change was not prepared');
+    resolveModeChange(toolchainStatus);
+    await waitFor(() => expect(resetButton).toBeEnabled());
+  });
+
+  it('resolves and saves the login shell when the terminal shell is unset in Tauri', async () => {
+    writePreferences({
+      ...DEFAULT_PREFERENCES,
+      terminal: { ...DEFAULT_PREFERENCES.terminal, shell: '' },
+    });
+    tauriCoreMock.isTauri.mockReturnValue(true);
+    tauriCoreMock.invoke.mockResolvedValue('/bin/zsh');
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({ repos: [], activities: [] })),
+      query: vi.fn<WorkspaceAdapter['query']>(async () => ({ kind: 'activity', entries: [] })),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+
+    render(<App adapter={adapter} />);
+
+    await waitFor(() =>
+      expect(tauriCoreMock.invoke).toHaveBeenCalledWith('terminal_default_shell'),
+    );
+    await waitFor(() => expect(readPreferences().terminal.shell).toBe('/bin/zsh'));
+  });
+
   it('shows an available update dialog without adding a titlebar action', async () => {
     appUpdateMock.check.mockResolvedValueOnce({
       currentVersion: '1.0.0-alpha.4',
@@ -460,6 +712,27 @@ describe('App repository attach', () => {
   it('keeps Diff, History, Activity, and Settings as peer right-pane destinations', async () => {
     const user = userEvent.setup();
     const repo = repoSnapshot();
+    const otherRepositoryPath = '/tmp/terminal-dimensions';
+    writePreferences({
+      ...DEFAULT_PREFERENCES,
+      terminal: { ...DEFAULT_PREFERENCES.terminal, display: 'single' },
+      repositoryTerminals: {
+        [repo.path]: {
+          sessions: [{ terminalId: 'first' }],
+          selectedTerminalId: 'first',
+          bottomHeight: 380,
+          rightWidth: 540,
+          splitRatios: {},
+        },
+        [otherRepositoryPath]: {
+          sessions: [{ terminalId: 'second' }, { terminalId: 'third' }],
+          selectedTerminalId: 'third',
+          bottomHeight: 320,
+          rightWidth: 480,
+          splitRatios: {},
+        },
+      },
+    });
     const adapter: WorkspaceAdapter = {
       attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({
         repos: [repo],
@@ -618,6 +891,25 @@ describe('App repository attach', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Reset' }));
     expect(screen.getByRole('status')).toHaveTextContent('Reset completed.');
+    await waitFor(() =>
+      expect(readPreferences()).toMatchObject({
+        terminal: { display: 'single' },
+        repositoryTerminals: {
+          [repo.path]: {
+            sessions: [{ terminalId: 'first' }],
+            selectedTerminalId: 'first',
+            bottomHeight: 240,
+            rightWidth: 420,
+          },
+          [otherRepositoryPath]: {
+            sessions: [{ terminalId: 'second' }, { terminalId: 'third' }],
+            selectedTerminalId: 'third',
+            bottomHeight: 240,
+            rightWidth: 420,
+          },
+        },
+      }),
+    );
     await user.click(activity);
     expect(screen.getByRole('separator', { name: 'Repository analytics width' })).toHaveAttribute(
       'aria-valuenow',
@@ -2313,6 +2605,107 @@ describe('App repository attach', () => {
     expect(dialog).not.toHaveTextContent(/[⌘⇧]/u);
   });
 
+  it('opens the Diff terminal with Command-J without adding it to the header', async () => {
+    const user = userEvent.setup();
+    const repo = repoSnapshot();
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({
+        repos: [repo],
+        selectedRepoId: repo.repoId,
+        activities: [],
+      })),
+      query: vi.fn<WorkspaceAdapter['query']>(async (request) =>
+        request.kind === 'snapshot'
+          ? { kind: 'snapshot' as const, snapshot: repo }
+          : { kind: 'activity' as const, entries: [] },
+      ),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(<App adapter={adapter} />);
+
+    await user.click(screen.getByRole('button', { name: 'Add Repository' }));
+    await enterRepositoryPath(user, repo.path);
+    await user.click(addRepositorySubmitButton());
+    await screen.findByRole('button', { name: /Current repository stella/u });
+
+    fireEvent.keyDown(window, { key: 'j', metaKey: true });
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeVisible();
+    expect(
+      within(document.querySelector('header.app-header')!).queryByRole('button', {
+        name: 'Terminal',
+      }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'History' }));
+    fireEvent.keyDown(window, { key: 'j', metaKey: true });
+    expect(await screen.findByRole('button', { name: 'Diff' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Maximize terminal' }));
+    await user.click(screen.getByRole('button', { name: 'Close terminal' }));
+    expect(screen.queryByRole('region', { name: 'Terminal' })).not.toBeInTheDocument();
+    expect(document.querySelector('.diff-content-pane')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'j', metaKey: true });
+    expect(await screen.findByRole('button', { name: 'Minimize terminal' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Terminal actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete terminal' }));
+    expect(screen.queryByRole('region', { name: 'Terminal' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'j', metaKey: true });
+    expect(await screen.findByRole('button', { name: 'Maximize terminal' })).toBeVisible();
+  });
+
+  it('does not handle Command-J while the settings reset confirmation is open', async () => {
+    const user = userEvent.setup();
+    const repo = repoSnapshot();
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({
+        repos: [repo],
+        selectedRepoId: repo.repoId,
+        activities: [],
+      })),
+      query: vi.fn<WorkspaceAdapter['query']>(async (request) =>
+        request.kind === 'snapshot'
+          ? { kind: 'snapshot' as const, snapshot: repo }
+          : { kind: 'activity' as const, entries: [] },
+      ),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(<App adapter={adapter} />);
+
+    await user.click(screen.getByRole('button', { name: 'Add Repository' }));
+    await enterRepositoryPath(user, repo.path);
+    await user.click(addRepositorySubmitButton());
+    await screen.findByRole('button', { name: /Current repository stella/u });
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Reset All Settings' }));
+    await screen.findByRole('alertdialog', { name: 'Reset All Settings' });
+
+    fireEvent.keyDown(window, { key: 'j', metaKey: true });
+
+    expect(screen.getByRole('alertdialog', { name: 'Reset All Settings' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Terminal' })).not.toBeInTheDocument();
+  });
+
   it('loads local branches, checks out a selection, and creates the next branch directly', async () => {
     const user = userEvent.setup();
     const repo = repoSnapshot({
@@ -3760,6 +4153,8 @@ describe('App repository attach', () => {
     Object.defineProperty(globalThis, '__TAURI_INTERNALS__', { configurable: true, value: {} });
     tauriWindowMock.destroy.mockClear();
     tauriWindowMock.handler = undefined;
+    nativeExitMock.exit.mockClear();
+    nativeExitMock.handler = undefined;
     const user = userEvent.setup();
     const repo = repoSnapshot({
       changes: [{ path: 'src/app.ts', area: 'unstaged', status: 'modified' }],
@@ -3831,8 +4226,40 @@ describe('App repository attach', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Close Without Saving' }));
     await waitFor(() => expect(tauriWindowMock.destroy).toHaveBeenCalledOnce());
+
+    await waitFor(() => expect(nativeExitMock.handler).toBeTypeOf('function'));
+    act(() => nativeExitMock.handler?.());
+    const nativeExitDialog = await screen.findByRole('alertdialog', { name: 'Unsaved changes' });
+    await user.click(
+      within(nativeExitDialog).getByRole('button', { name: 'Close Without Saving' }),
+    );
+    await waitFor(() => expect(nativeExitMock.exit).toHaveBeenCalledOnce());
     rendered.unmount();
     Reflect.deleteProperty(globalThis, '__TAURI_INTERNALS__');
+  });
+
+  it('resumes a native application exit through the guarded terminal command', async () => {
+    nativeExitMock.exit.mockClear();
+    nativeExitMock.handler = undefined;
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({ repos: [], activities: [] })),
+      query: vi.fn<WorkspaceAdapter['query']>(async () => ({ kind: 'activity', entries: [] })),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(<App adapter={adapter} />);
+
+    await screen.findByRole('region', { name: 'Repositories' });
+    await waitFor(() => expect(nativeExitMock.handler).toBeTypeOf('function'));
+    act(() => nativeExitMock.handler?.());
+
+    await waitFor(() => expect(nativeExitMock.exit).toHaveBeenCalledOnce());
   });
 
   it.each([
@@ -4090,6 +4517,15 @@ describe('App repository recovery', () => {
     writePreferences({
       ...DEFAULT_PREFERENCES,
       registeredRepoPaths: [oldPath],
+      repositoryTerminals: {
+        [oldPath]: {
+          sessions: [{ terminalId: 'relocated-terminal' }],
+          selectedTerminalId: 'relocated-terminal',
+          bottomHeight: 240,
+          rightWidth: 420,
+          splitRatios: {},
+        },
+      },
       repositoryNames: { [oldPath]: 'Moved Repository' },
       repositoryHealthIssues: {
         [oldPath]: [{ kind: 'remote', remote: 'origin', reason: 'network' }],
@@ -4133,6 +4569,7 @@ describe('App repository recovery', () => {
       subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
     };
     const directoryPicker = vi.fn<() => Promise<string>>(async () => newPath);
+    const discard = vi.spyOn(terminalPanel, 'discardTerminalRuntimes');
     render(<App adapter={adapter} directoryPicker={directoryPicker} />);
 
     await user.click(
@@ -4147,6 +4584,7 @@ describe('App repository recovery', () => {
     await waitFor(() =>
       expect(adapter.attach).toHaveBeenCalledWith({ kind: 'openExisting', path: newPath }),
     );
+    expect(discard).toHaveBeenCalledWith(['relocated-terminal']);
     expect(readPreferences()).toMatchObject({
       registeredRepoPaths: [newPath],
       repositoryNames: { [newPath]: 'Moved Repository' },
@@ -4158,6 +4596,11 @@ describe('App repository recovery', () => {
           plainMessage: 'plain draft',
           conventional: { description: 'structured draft' },
         },
+      },
+      repositoryTerminals: {
+        [newPath]: expect.objectContaining({
+          sessions: [{ terminalId: 'relocated-terminal' }],
+        }),
       },
     });
   });

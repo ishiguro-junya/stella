@@ -18,10 +18,10 @@
         "trafficLightPosition": { "x": 14, "y": 34 },
         "hiddenTitle": true,
         "visible": false,
-        "width": 1180,
-        "height": 760,
-        "minWidth": 860,
-        "minHeight": 560
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1280,
+        "minHeight": 800
       }
     ],
     "security": {
@@ -44,16 +44,8 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns"],
     "resources": {
       "../../LICENSE": "LICENSE",
-      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "../../tmp/toolchain/bundle/toolchain": "toolchain",
-      "../../node_modules/@pierre/diffs/LICENSE.md": "licenses/pierre-diffs-LICENSE.md",
-      "../../node_modules/@tauri-apps/plugin-dialog/LICENSE.spdx": "licenses/tauri-plugin-dialog-LICENSE.spdx",
-      "../../node_modules/i18next/LICENSE": "licenses/i18next-LICENSE",
-      "../../node_modules/react-i18next/LICENSE": "licenses/react-i18next-LICENSE",
-      "licenses/tauri-plugin-updater-LICENSE.spdx": "licenses/tauri-plugin-updater-LICENSE.spdx",
-      "../../node_modules/lucide-react/LICENSE": "licenses/lucide-react-LICENSE",
-      "../../node_modules/react-is/LICENSE": "licenses/react-is-LICENSE",
-      "../../node_modules/recharts/LICENSE": "licenses/recharts-LICENSE",
+      "licenses/": "licenses/",
       "infoplist/ja.lproj/InfoPlist.strings": "ja.lproj/InfoPlist.strings"
     },
     "macOS": {

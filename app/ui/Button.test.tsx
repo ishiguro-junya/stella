@@ -29,6 +29,30 @@ describe('Button', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('Save changes');
   });
 
+  it('keeps a disabled button accessible through its tooltip trigger', () => {
+    render(
+      <Button
+        disabled
+        tooltip="Terminal limit reached"
+        aria-label="Add terminal"
+        aria-describedby="terminal-limit-description"
+      >
+        Add
+      </Button>,
+    );
+
+    const button = screen.getByRole('button', { name: 'Add terminal' });
+    const trigger = button.parentElement;
+    expect(button).toBeDisabled();
+    expect(trigger).toHaveClass('button-tooltip-trigger');
+    expect(trigger).toHaveAttribute('tabindex', '0');
+    expect(trigger).toHaveAttribute('aria-label', 'Add terminal');
+    expect(trigger).toHaveAttribute('aria-describedby', 'terminal-limit-description');
+
+    fireEvent.focus(trigger!);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Terminal limit reached');
+  });
+
   it('places the delayed loading icon before the unchanged label', () => {
     render(<Button loading>Saving…</Button>);
 

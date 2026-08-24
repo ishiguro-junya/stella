@@ -6,10 +6,16 @@ import {
   expectInteractiveSelectedColors,
   resetApp,
   selectSetting,
-  setLogicalWindowSize,
 } from './support/app.js';
 
-type SettingsCategory = 'general' | 'permissions' | 'appearance' | 'diff' | 'editor' | 'git';
+type SettingsCategory =
+  | 'general'
+  | 'permissions'
+  | 'appearance'
+  | 'diff'
+  | 'editor'
+  | 'terminal'
+  | 'git';
 
 async function openSettingsCategory(category: SettingsCategory): Promise<void> {
   const button = $(`button[data-settings-category="${category}"]`);
@@ -148,7 +154,6 @@ describe('App shell and Settings', () => {
     await expect($('select[name="code-font"]')).toHaveValue('menlo');
 
     await openSettingsCategory('git');
-    await setLogicalWindowSize(860, 560);
     expect(
       await browser.execute(() => {
         const view = document.querySelector<HTMLElement>('.settings-view');
@@ -161,6 +166,113 @@ describe('App shell and Settings', () => {
         );
       }),
     ).toBe(true);
+  });
+
+  it('uses the native login shell and persists terminal placement and display settings', async () => {
+    await $('.titlebar-actions button:last-child').click();
+    await openSettingsCategory('terminal');
+    const terminalShell = $('input[name="terminal-shell"]');
+    await browser.waitUntil(async () => (await terminalShell.getValue()).startsWith('/'), {
+      timeoutMsg: 'The native login shell was not resolved to an absolute path.',
+    });
+    const initialShell = await terminalShell.getValue();
+    const terminalSettings = await browser.execute(() => {
+      const terminalCategory = document.getElementById('settings-category-terminal');
+      const shell = document.querySelector<HTMLInputElement>('input[name="terminal-shell"]');
+      return {
+        headings: [...(terminalCategory?.querySelectorAll('h3') ?? [])].map((heading) =>
+          heading.textContent?.trim(),
+        ),
+        hasLegacyControls: Boolean(
+          terminalCategory?.querySelector(
+            '[name="terminal-theme"], [name="terminal-font"], [name="terminal-font-size"]',
+          ),
+        ),
+        hasPlaceholder: shell?.hasAttribute('placeholder') ?? true,
+      };
+    });
+    expect(terminalSettings.headings).toEqual([
+      'ターミナルの配置',
+      'ターミナルの表示形式',
+      'スクロールバック',
+      'シェル',
+      '起動スクリプト',
+    ]);
+    expect(terminalSettings.hasLegacyControls).toBe(false);
+    expect(terminalSettings.hasPlaceholder).toBe(false);
+    await expect($('select[name="terminal-display"]')).toHaveValue('split');
+    await selectSetting('terminal-display', 'single');
+    await browser.waitUntil(
+      async () =>
+        browser.execute(() => {
+          const stored: unknown = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
+          if (typeof stored !== 'object' || stored === null || !('terminal' in stored))
+            return false;
+          const terminal = stored.terminal;
+          return (
+            typeof terminal === 'object' &&
+            terminal !== null &&
+            'display' in terminal &&
+            terminal.display === 'single'
+          );
+        }),
+      { timeoutMsg: 'The terminal display setting was not saved.' },
+    );
+
+    const terminalLayout = await browser.execute(() => {
+      const view = document.querySelector<HTMLElement>('.settings-view');
+      const detail = document.querySelector<HTMLElement>('.settings-detail');
+      const shellControl = document.querySelector<HTMLElement>(
+        '.settings-terminal-shell-row .settings-path-control',
+      );
+      return {
+        fits: Boolean(
+          view &&
+          detail &&
+          view.scrollWidth <= view.clientWidth &&
+          detail.scrollWidth <= detail.clientWidth,
+        ),
+        shellWidth: shellControl?.getBoundingClientRect().width ?? 0,
+      };
+    });
+    expect(terminalLayout.fits).toBe(true);
+    expect(terminalLayout.shellWidth).toBeLessThanOrEqual(560);
+
+    await terminalShell.setValue('/bin/bash');
+    await browser.keys('Enter');
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(
+          () => JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}').terminal?.shell,
+        )) === '/bin/bash',
+      { timeoutMsg: 'The custom terminal shell was not saved.' },
+    );
+    await terminalShell.clearValue();
+    await browser.keys('Enter');
+    await browser.waitUntil(
+      async () =>
+        browser.execute((loginShell) => {
+          const stored: unknown = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
+          if (typeof stored !== 'object' || stored === null || !('terminal' in stored))
+            return false;
+          const terminal = stored.terminal;
+          if (
+            typeof terminal !== 'object' ||
+            terminal === null ||
+            !('shell' in terminal) ||
+            typeof terminal.shell !== 'string'
+          )
+            return false;
+          return (
+            terminal.shell === loginShell &&
+            !('theme' in terminal) &&
+            !('font' in terminal) &&
+            !('fontScale' in terminal)
+          );
+        }, initialShell),
+      { timeoutMsg: 'Clearing the terminal shell did not restore and save the login shell.' },
+    );
+    await expect(terminalShell).toHaveValue(initialShell);
   });
 
   it('opens Settings and applies language, appearance, Commit, stage, and toolchain settings', async () => {
@@ -450,7 +562,6 @@ describe('App shell and Settings', () => {
       async () => (await browser.execute(() => document.documentElement.lang)) === 'ja',
       { timeoutMsg: 'The document language did not change to Japanese.' },
     );
-    await setLogicalWindowSize(860, 560);
     await openSettingsCategory('git');
     const toolchainDescription = $('#toolchain-description');
     await expect(toolchainDescription).toHaveText(

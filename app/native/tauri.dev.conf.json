@@ -11,10 +11,10 @@
         "trafficLightPosition": { "x": 14, "y": 34 },
         "hiddenTitle": true,
         "visible": false,
-        "width": 1180,
-        "height": 760,
-        "minWidth": 860,
-        "minHeight": 560
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1280,
+        "minHeight": 800
       }
     ]
   },

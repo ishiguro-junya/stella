@@ -10,10 +10,7 @@ type UiFont = 'system' | 'hiraginoSans' | 'helveticaNeue' | 'avenirNext';
 type CodeFont = 'sfMono' | 'menlo' | 'monaco';
 
 export const SCREENSHOT_APPEARANCES: readonly ScreenshotAppearance[] = ['light', 'dark'];
-const SCREENSHOT_SIZES = [
-  { width: 1180, height: 760 },
-  { width: 860, height: 560 },
-] as const;
+const SCREENSHOT_SIZE = { width: 1280, height: 800 } as const;
 
 export async function debugAt(name: string): Promise<void> {
   if (process.env.STELLA_E2E_BREAKPOINT === name) await browser.debug();
@@ -38,6 +35,33 @@ export async function setLogicalWindowSize(width: number, height: number): Promi
   const scaleFactor = await browser.execute(() => window.devicePixelRatio);
   await browser.setWindowSize(Math.round(width * scaleFactor), Math.round(height * scaleFactor));
   return scaleFactor;
+}
+
+export async function installHeadlessAnimationDriver(): Promise<void> {
+  if (process.env.STELLA_E2E_HEADLESS === 'false') return;
+
+  await browser.execute(() => {
+    // 非表示のWebViewではフレームとタイマーが間引かれるため、E2E中だけタスクで進める。
+    const style = document.createElement('style');
+    style.textContent = '* { animation: none !important; }';
+    document.head.append(style);
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextHandle = 0;
+    window.requestAnimationFrame = (callback) => {
+      const handle = --nextHandle;
+      callbacks.set(handle, callback);
+      queueMicrotask(() => {
+        const nextCallback = callbacks.get(handle);
+        if (!nextCallback) return;
+        callbacks.delete(handle);
+        nextCallback(performance.now());
+      });
+      return handle;
+    };
+    window.cancelAnimationFrame = (handle) => {
+      callbacks.delete(handle);
+    };
+  });
 }
 
 export async function resetApp(options: ResetAppOptions = {}): Promise<void> {
@@ -71,35 +95,9 @@ export async function resetApp(options: ResetAppOptions = {}): Promise<void> {
     localStorage.setItem('stella.preferences.v1', JSON.stringify(nextPreferences));
   }, preferences);
   await browser.refresh();
-  await setLogicalWindowSize(1180, 760);
+  await setLogicalWindowSize(SCREENSHOT_SIZE.width, SCREENSHOT_SIZE.height);
   await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 10_000 });
-  if (process.env.STELLA_E2E_HEADLESS !== 'false') {
-    await browser.execute(() => {
-      // 非表示のWebViewではフレームとタイマーが間引かれるため、E2E中だけタスクで進める。
-      const style = document.createElement('style');
-      style.textContent = '* { animation: none !important; }';
-      document.head.append(style);
-      const callbacks = new Map<number, FrameRequestCallback>();
-      const channel = new MessageChannel();
-      let nextHandle = 0;
-      channel.port1.addEventListener('message', (event: MessageEvent<number>) => {
-        const callback = callbacks.get(event.data);
-        if (!callback) return;
-        callbacks.delete(event.data);
-        callback(performance.now());
-      });
-      channel.port1.start();
-      window.requestAnimationFrame = (callback) => {
-        const handle = ++nextHandle;
-        callbacks.set(handle, callback);
-        channel.port2.postMessage(handle);
-        return handle;
-      };
-      window.cancelAnimationFrame = (handle) => {
-        callbacks.delete(handle);
-      };
-    });
-  }
+  await installHeadlessAnimationDriver();
 }
 
 export async function selectSetting(name: string, value: string): Promise<void> {
@@ -379,13 +377,9 @@ export async function dispatchDoubleClick(selector: string): Promise<void> {
   expect(dispatched).toBe(true);
 }
 
-export async function saveLogicalScreenshot(
-  path: string,
-  width: number,
-  height: number,
-): Promise<void> {
+async function saveLogicalScreenshot(path: string): Promise<void> {
   await mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true });
-  const scaleFactor = await setLogicalWindowSize(width, height);
+  const scaleFactor = await browser.execute(() => window.devicePixelRatio);
   await browser.execute(() => {
     const header = document.querySelector<HTMLElement>('.app-header');
     if (!header) return;
@@ -395,12 +389,17 @@ export async function saveLogicalScreenshot(
       'radial-gradient(circle at 62px 32px, #28c840 0 7px, transparent 7.5px)',
     ].join(', ');
   });
-  await browser.pause(50);
+  await browser.pause(500);
   await browser.saveScreenshot(path);
   if (scaleFactor !== 1) {
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');
-    await promisify(execFile)('/usr/bin/sips', ['-z', String(height), String(width), path]);
+    await promisify(execFile)('/usr/bin/sips', [
+      '-z',
+      String(SCREENSHOT_SIZE.height),
+      String(SCREENSHOT_SIZE.width),
+      path,
+    ]);
   }
   if (process.env.STELLA_TEST_MODE !== 'vrt' || process.env.STELLA_VRT_UPDATE === 'true') return;
 
@@ -501,18 +500,10 @@ export async function saveLogicalScreenshot(
   }
 }
 
-export async function saveScreenshotSizes(
+export async function saveScreenshot(
   outputDirectory: string,
   appearance: ScreenshotAppearance,
   relativePath: string,
 ): Promise<void> {
-  for (const { width, height } of SCREENSHOT_SIZES) {
-    // 画面サイズを順番に変更して同じ表示状態を撮影するため直列に実行する。
-    // oxlint-disable-next-line no-await-in-loop
-    await saveLogicalScreenshot(
-      join(outputDirectory, appearance, `${width}x${height}`, relativePath),
-      width,
-      height,
-    );
-  }
+  await saveLogicalScreenshot(join(outputDirectory, appearance, relativePath));
 }

@@ -20,6 +20,53 @@ describe('global scroll behavior', () => {
   });
 });
 
+describe('terminal tabs', () => {
+  it('uses neutral borderless tabs, one focus surface, and resizable one-pixel terminal splits', () => {
+    expect(styles).toMatch(
+      /\.terminal-tab-group\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;/u,
+    );
+    expect(styles).toMatch(/\.terminal-tab-group\s*\{[^}]*align-items:\s*center;/u);
+    expect(styles).toMatch(
+      /\.terminal-tab-close\s*\{[^}]*align-self:\s*center;[^}]*place-items:\s*center start;[^}]*width:\s*25px;[^}]*padding:\s*0;/u,
+    );
+    expect(styles).toMatch(
+      /\.terminal-host\s*\{[^}]*flex:\s*1;[^}]*overflow:\s*hidden;[^}]*background:\s*var\(--code-surface\);[^}]*font-size:\s*var\(--code-font-size\);[^}]*\}/u,
+    );
+    expect(styles).not.toMatch(/\.terminal-host\s*\{[^}]*padding:/u);
+    expect(styles).toMatch(
+      /\.terminal-host \.xterm\s*\{[^}]*box-sizing:\s*border-box;[^}]*height:\s*100%;[^}]*padding:\s*6px;/u,
+    );
+    expect(styles).toMatch(/\.terminal-tabs\s*\{[^}]*scrollbar-width:\s*thin;/u);
+    expect(styles).toMatch(/\.terminal-tabs::-webkit-scrollbar\s*\{[^}]*height:\s*4px;/u);
+    expect(styles).toMatch(
+      /\.terminal-tab-group:has\(:focus-visible\)\s*\{[^}]*background:\s*var\(--list-selection-surface\);[^}]*box-shadow:\s*inset 0 0 0 2px var\(--focus\);/u,
+    );
+    expect(styles).toMatch(
+      /\.terminal-tab-group\.is-selected\s*\{[^}]*background:\s*var\(--list-selection-surface\);[^}]*color:\s*var\(--text-primary\);/u,
+    );
+    expect(styles).not.toMatch(/\.terminal-tab-group\.is-selected\s*\{[^}]*interactive-selected/u);
+    expect(styles).not.toContain('.terminal-all-sessions-toggle');
+    expect(styles).toMatch(
+      /\.terminal-panes\s*\{[^}]*display:\s*flex;[^}]*overflow:\s*hidden;[^}]*background:\s*var\(--code-surface\);/u,
+    );
+    expect(styles).toMatch(
+      /\.terminal-panes\[data-terminal-pane-orientation='right'\]\s*\{[^}]*flex-direction:\s*column;/u,
+    );
+    expect(styles).not.toMatch(/\.terminal-pane\s*\{[^}]*border-(?:right|bottom):/u);
+    expect(styles).not.toContain('.terminal-pane-header');
+    expect(styles).toMatch(/\.terminal-panes > \.pane-resizer\s*\{[^}]*flex:\s*0 0 1px;/u);
+    expect(styles).toMatch(
+      /\.pane-resizer\.is-compact\s*\{[^}]*width:\s*1px;[^}]*flex:\s*0 0 1px;/u,
+    );
+    expect(styles).not.toContain('.terminal-action-group');
+    expect(styles).not.toContain('.terminal-pane-resizer');
+    expect(styles).toMatch(/\.terminal-actions\s*\{[^}]*display:\s*flex;[^}]*gap:\s*0;/u);
+    expect(styles).toMatch(
+      /\.terminal-actions button\s*\{[^}]*border:\s*0;[^}]*box-shadow:\s*none;/u,
+    );
+  });
+});
+
 describe('Activity tables', () => {
   it('keeps analytics headers on one line while sizing columns from their content', () => {
     expect(styles).toMatch(
@@ -207,7 +254,13 @@ describe('workspace pane resizing', () => {
     expect(styles).toMatch(/\.titlebar-context\s*\{[^}]*gap:\s*8px;/u);
     expect(styles).not.toMatch(/\.titlebar-left-actions/u);
     expect(styles).toMatch(
-      /\.history-list-footer\s*\{[^}]*height:\s*38px;[^}]*gap:\s*4px;[^}]*border-top:\s*1px solid var\(--border-subtle\);/u,
+      /\.history-list-footer\s*\{[^}]*height:\s*38px;[^}]*padding:\s*0 12px;[^}]*border-top:\s*1px solid var\(--border-subtle\);/u,
+    );
+    expect(styles).toMatch(
+      /\.diff-list-footer\s*\{[^}]*height:\s*38px;[^}]*padding:\s*4px 12px;[^}]*border-top:\s*1px solid var\(--border-subtle\);/u,
+    );
+    expect(styles).toMatch(
+      /\.activity-analytics-footer\s*\{[^}]*height:\s*38px;[^}]*padding:\s*4px 12px;[^}]*border-top:\s*1px solid var\(--border-subtle\);/u,
     );
     expect(styles).not.toMatch(/\.history-pane-toolbar/u);
     expect(styles).not.toMatch(/\.titlebar-context-toggle\.branch-toggle\.is-focused/u);
@@ -228,8 +281,15 @@ describe('workspace pane resizing', () => {
       /\.diff-action-button > \.lucide\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;/u,
     );
     expect(styles).toMatch(
-      /\.history-search input\.app-input\s*\{[^}]*height:\s*24px;[^}]*min-height:\s*24px;/u,
+      /\.history-search\s*\{[^}]*display:\s*flex;[^}]*height:\s*100%;[^}]*gap:\s*6px;/u,
     );
+    expect(styles).toMatch(
+      /\.history-search input\.app-input\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*height:\s*100%;[^}]*min-height:\s*0;[^}]*padding:\s*0;[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*font-size:\s*0\.8125rem;/u,
+    );
+    expect(styles).toMatch(
+      /\.history-search input\.app-input:focus-visible\s*\{[^}]*outline:\s*0;[^}]*box-shadow:\s*none;/u,
+    );
+    expect(styles).not.toMatch(/\.history-search:focus-within\s*\{[^}]*var\(--focus\)/u);
   });
 
   it('shows ten repository rows before scrolling the landing list', () => {
@@ -275,10 +335,13 @@ describe('workspace pane resizing', () => {
   });
 
   it('keeps a wide drag target with a visible pane line', () => {
-    expect(styles).toMatch(/\.pane-resizer\s*\{[^}]*width:\s*5px;[^}]*background:\s*transparent;/u);
+    expect(styles).toMatch(
+      /\.pane-resizer\s*\{[^}]*width:\s*5px;[^}]*background:\s*transparent;[^}]*transform:\s*translateX\(-2px\);/u,
+    );
     expect(styles).toMatch(
       /\.pane-resizer::before\s*\{[^}]*width:\s*1px;[^}]*background:\s*var\(--border-subtle\);/u,
     );
+    expect(styles).toMatch(/\.pane-resizer\.is-compact\s*\{[^}]*transform:\s*none;/u);
     expect(styles).not.toMatch(/\.pane-resizer:(?:hover|active)[^{]*\{[^}]*background:/u);
   });
 });

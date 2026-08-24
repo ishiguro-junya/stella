@@ -2462,6 +2462,10 @@ impl Workspace {
             .ok_or_else(|| WorkspaceError::new(ErrorCode::RepoNotFound, "Repository not attached"))
     }
 
+    pub(crate) fn repository_root(&self, id: &str) -> WorkspaceResult<PathBuf> {
+        Ok(self.repo(id)?.root.clone())
+    }
+
     fn snapshot(&self, repo: &RepoContext) -> WorkspaceResult<RepoSnapshot> {
         let _mutation = repo.mutation.read().expect("mutation read lock");
         self.snapshot_locked(repo)

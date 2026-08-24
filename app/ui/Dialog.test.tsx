@@ -108,6 +108,7 @@ describe('Dialog', () => {
     );
     const dialog = screen.getByRole('alertdialog', { name: 'Locked' });
     expect(screen.getByRole('button', { name: 'Close dialog' })).toBeDisabled();
+    expect(dialog).toHaveFocus();
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(dialog.parentElement!);
     expect(onDismiss).not.toHaveBeenCalled();

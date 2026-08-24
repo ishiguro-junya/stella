@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
+use tauri::{State, WebviewWindow};
 
 const SETTINGS_FILE: &str = "toolchain.json";
 const EFFECTIVE_IGNORE_FILE: &str = "effective.gitignore";
@@ -32,6 +33,21 @@ const SHELL_OUTPUT_LIMIT: u64 = 64 * 1024;
 const SHELL_PATH_START_MARKER: &[u8] = b"__STELLA_PATH_BEGIN_7CBAF26E__";
 const SHELL_PATH_END_MARKER: &[u8] = b"__STELLA_PATH_END_7CBAF26E__";
 const SHELL_PATH_COMMAND: &str = "/usr/bin/printf '%s' '__STELLA_PATH_BEGIN_7CBAF26E__'; /usr/bin/printenv PATH; /usr/bin/printf '%s' '__STELLA_PATH_END_7CBAF26E__'";
+
+fn main_window_label(label: &str) -> WorkspaceResult<()> {
+    if label == "main" {
+        Ok(())
+    } else {
+        Err(WorkspaceError::new(
+            ErrorCode::InvalidRequest,
+            "Toolchain commands require the main window",
+        ))
+    }
+}
+
+fn main_window(window: &WebviewWindow) -> WorkspaceResult<()> {
+    main_window_label(window.label())
+}
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -394,6 +410,36 @@ impl ToolchainManager {
             updated.ignore_patterns(),
         ) {
             let _ = write_settings(&self.settings_path, &previous);
+            return Err(error);
+        }
+        *settings = updated;
+        drop(settings);
+        Ok(self.status())
+    }
+
+    pub fn reset(&self) -> WorkspaceResult<ToolchainStatus> {
+        let bundled = resolve_bundled(&self.resource_directory);
+        if !bundled.git.available {
+            return Err(WorkspaceError::new(
+                ErrorCode::InvalidRequest,
+                "内蔵ツールチェーンに利用可能なGitがありません。",
+            ));
+        }
+        let global_ignore_path =
+            resolve_global_ignore_path(&self.active, self.active_system_path.as_deref())?;
+        let mut settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = settings.clone();
+        let updated = PersistedSettings::default();
+        write_settings(&self.settings_path, &updated)?;
+        if let Err(error) = write_effective_ignore_file(
+            &self.effective_ignore_path,
+            global_ignore_path.as_deref(),
+            updated.ignore_patterns(),
+        ) {
+            write_settings(&self.settings_path, &previous)?;
             return Err(error);
         }
         *settings = updated;
@@ -807,6 +853,15 @@ pub fn toolchain_set_ignore_patterns(
     manager.set_ignore_patterns(request.patterns)
 }
 
+#[tauri::command]
+pub fn toolchain_reset(
+    window: WebviewWindow,
+    manager: State<'_, ToolchainManager>,
+) -> WorkspaceResult<ToolchainStatus> {
+    main_window(&window)?;
+    manager.reset()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -856,6 +911,33 @@ mod tests {
         fs::create_dir_all(directory.join("share/git-core/templates")).unwrap();
     }
 
+    fn write_valid_bundled_toolchain(directory: &Path) {
+        write_required_bundled_components(directory);
+        write_executable(
+            &directory.join("bin/git"),
+            "#!/bin/sh\nif [ \"$1\" = config ]; then exit 0; fi\nexit 0\n",
+        );
+        let files = [
+            "bin/git",
+            "bin/git-lfs",
+            "bin/git-flow",
+            "libexec/git-core/git-remote-https",
+            "libexec/git-core/git-credential-osxkeychain",
+        ]
+        .into_iter()
+        .map(|path| (path, sha256_hex(&fs::read(directory.join(path)).unwrap())))
+        .collect::<BTreeMap<_, _>>();
+        let marker = serde_json::json!({
+            "manifestSha256": sha256_hex(include_bytes!("../../../toolchain.lock.json")),
+            "files": files,
+        });
+        fs::write(
+            directory.join(".stella-toolchain.json"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn missing_setting_defaults_to_bundled() {
         let directory = TempDir::new().unwrap();
@@ -875,6 +957,129 @@ mod tests {
         write_settings(&path, &settings).unwrap();
 
         assert_eq!(read_settings(&path).ignore_patterns(), "");
+    }
+
+    #[test]
+    fn reset_restores_bundled_mode_and_default_ignore_patterns() {
+        let directory = TempDir::new().unwrap();
+        let resources = directory.path().join("resources");
+        let bundled = resources.join(BUNDLED_DIRECTORY);
+        write_valid_bundled_toolchain(&bundled);
+        let git = directory.path().join("system-git");
+        write_executable(&git, "#!/bin/sh\nexit 0\n");
+        let settings = PersistedSettings {
+            toolchain_mode: ToolchainMode::System,
+            ignore_patterns: Some("custom".into()),
+        };
+        let settings_path = directory.path().join(SETTINGS_FILE);
+        let effective_ignore_path = directory.path().join(EFFECTIVE_IGNORE_FILE);
+        write_settings(&settings_path, &settings).unwrap();
+        write_effective_ignore_file(&effective_ignore_path, None, "custom").unwrap();
+        let manager = ToolchainManager {
+            settings_path,
+            effective_ignore_path: effective_ignore_path.clone(),
+            resource_directory: resources,
+            settings: Mutex::new(settings),
+            active: system_toolchain(&git),
+            active_system_path: Some(fixed_system_path()),
+        };
+
+        let status = manager.reset().unwrap();
+
+        assert_eq!(status.selected_mode, ToolchainMode::Bundled);
+        assert_eq!(status.ignore_patterns, DEFAULT_IGNORE_PATTERNS);
+        assert_eq!(
+            read_settings(&manager.settings_path),
+            PersistedSettings::default()
+        );
+        assert_eq!(
+            fs::read_to_string(effective_ignore_path).unwrap(),
+            DEFAULT_IGNORE_PATTERNS
+        );
+    }
+
+    #[test]
+    fn reset_uses_the_active_system_git_global_ignore_file() {
+        let directory = TempDir::new().unwrap();
+        let resources = directory.path().join("resources");
+        write_valid_bundled_toolchain(&resources.join(BUNDLED_DIRECTORY));
+        let global_ignore_path = directory.path().join("system-global-ignore");
+        fs::write(&global_ignore_path, b"system-global\n").unwrap();
+        let git = directory.path().join("system-git");
+        write_executable(
+            &git,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' '{}'\n",
+                global_ignore_path.display()
+            ),
+        );
+        let settings = PersistedSettings {
+            toolchain_mode: ToolchainMode::System,
+            ignore_patterns: Some("custom".into()),
+        };
+        let settings_path = directory.path().join(SETTINGS_FILE);
+        let effective_ignore_path = directory.path().join(EFFECTIVE_IGNORE_FILE);
+        write_settings(&settings_path, &settings).unwrap();
+        write_effective_ignore_file(&effective_ignore_path, None, "custom").unwrap();
+        let manager = ToolchainManager {
+            settings_path,
+            effective_ignore_path: effective_ignore_path.clone(),
+            resource_directory: resources,
+            settings: Mutex::new(settings),
+            active: system_toolchain(&git),
+            active_system_path: Some(fixed_system_path()),
+        };
+
+        let status = manager.reset().unwrap();
+
+        assert_eq!(status.active_mode, ToolchainMode::System);
+        assert_eq!(status.selected_mode, ToolchainMode::Bundled);
+        assert_eq!(
+            fs::read_to_string(effective_ignore_path).unwrap(),
+            format!("system-global\n{}", DEFAULT_IGNORE_PATTERNS)
+        );
+    }
+
+    #[test]
+    fn reset_rejects_non_main_windows() {
+        let error = main_window_label("settings").unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn reset_restores_previous_settings_when_effective_ignore_write_fails() {
+        let directory = TempDir::new().unwrap();
+        let resources = directory.path().join("resources");
+        write_valid_bundled_toolchain(&resources.join(BUNDLED_DIRECTORY));
+        let git = directory.path().join("system-git");
+        write_executable(&git, "#!/bin/sh\nexit 0\n");
+        let settings = PersistedSettings {
+            toolchain_mode: ToolchainMode::System,
+            ignore_patterns: Some("custom".into()),
+        };
+        let settings_path = directory.path().join(SETTINGS_FILE);
+        let effective_ignore_path = directory.path().join(EFFECTIVE_IGNORE_FILE);
+        write_settings(&settings_path, &settings).unwrap();
+        fs::write(&effective_ignore_path, b"custom").unwrap();
+        fs::create_dir(effective_ignore_path.with_extension("gitignore.tmp")).unwrap();
+        let manager = ToolchainManager {
+            settings_path: settings_path.clone(),
+            effective_ignore_path,
+            resource_directory: resources,
+            settings: Mutex::new(settings.clone()),
+            active: system_toolchain(&git),
+            active_system_path: Some(fixed_system_path()),
+        };
+
+        assert!(manager.reset().is_err());
+        assert_eq!(read_settings(&settings_path), settings);
+        assert_eq!(
+            *manager
+                .settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            settings
+        );
     }
 
     #[test]

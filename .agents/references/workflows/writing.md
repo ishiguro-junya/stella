@@ -1,6 +1,6 @@
 # ドキュメントの書き方
 
-`README.md`、`CONTRIBUTING.md`、`THIRD_PARTY_NOTICES.md`、`.agents/references/specifications/*.md`、`.agents/references/workflows/*.md`は、人が読むドキュメントとして日本語で書きます。  
+`README.md`、`CONTRIBUTING.md`、`.agents/references/specifications/*.md`、`.agents/references/workflows/*.md`は、人が読むドキュメントとして日本語で書きます。  
 `.agents/skills/*/SKILL.md`、`.agents/skills/*/agents/openai.yaml`、`.agents/references/roles/*.md`、`.codex/agents/*`、`.claude/agents/*.md`、`.cursor/agents/*.md`は、エージェント向けの定義と指示として英語で書きます。  
 読み手が必要な情報へすぐにたどり着けることと、現在の実装に合っていることを優先します。  
 
@@ -13,7 +13,6 @@
 | `README.md` | 導入、開発開始までの手順、ドキュメントへの入口 |
 | `CONTRIBUTING.md` | 開発参加、変更の提出、貢献内容の権利条件 |
 | `.agents/references/specifications/design.md` | 画面の視覚表現、共通操作、アクセシビリティ原則 |
-| `THIRD_PARTY_NOTICES.md` | 配布物に含む第三者の著作物とライセンス |
 | `.agents/references/specifications/product.md` | 利用者から見える動作、既定値、制約、対応範囲、対象外 |
 | `.agents/references/specifications/architecture.md` | 内部境界、状態所有、処理ライフサイクル、実装上の不変条件 |
 | `.agents/references/specifications/security.md` | 脅威モデル、信頼境界、安全性保証、機密情報、依存関係、例外方針 |

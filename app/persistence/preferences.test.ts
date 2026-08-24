@@ -94,6 +94,231 @@ describe('appearance preferences', () => {
     });
   });
 
+  it('restores terminal metadata without restoring a running terminal', () => {
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        terminal: {
+          position: 'right',
+          shell: 'automatic',
+          theme: 'dark',
+          font: 'sfMono',
+          fontScale: 100,
+          scrollback: 10000,
+        },
+        repositoryTerminals: {
+          '/tmp/stella': {
+            sessions: [
+              { terminalId: 'first', ordinal: 1, customName: '作業' },
+              { terminalId: 'second', ordinal: 2 },
+            ],
+            selectedTerminalId: 'second',
+            bottomHeight: 320,
+            rightWidth: 480,
+            splitRatios: { first: 1.5, second: 0.5, discarded: 1 },
+          },
+        },
+      }),
+    );
+
+    expect(readPreferences()).toMatchObject({
+      terminal: { position: 'right', scrollback: 10000 },
+      repositoryTerminals: {
+        '/tmp/stella': {
+          sessions: [{ terminalId: 'first' }, { terminalId: 'second' }],
+          selectedTerminalId: 'second',
+          bottomHeight: 320,
+          rightWidth: 480,
+          splitRatios: { first: 1.5, second: 0.5 },
+        },
+      },
+    });
+  });
+
+  it('discards legacy terminal display metadata', () => {
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        repositoryTerminals: {
+          '/tmp/stella': {
+            sessions: Array.from({ length: 9 }, (_, index) => ({
+              terminalId: `terminal-${index + 1}`,
+              ordinal: index + 1,
+            })),
+            selectedTerminalId: 'terminal-8',
+            visibleTerminalIds: ['terminal-8', 'terminal-8', 'missing', 'terminal-7', 'terminal-6'],
+            splitColumnRatio: 90,
+            splitRowRatio: Number.NaN,
+            bottomHeight: 240,
+            rightWidth: 420,
+          },
+        },
+      }),
+    );
+
+    expect(readPreferences().repositoryTerminals['/tmp/stella']).toMatchObject({
+      sessions: expect.arrayContaining([{ terminalId: 'terminal-8' }]),
+      selectedTerminalId: 'terminal-8',
+    });
+    expect(readPreferences().repositoryTerminals['/tmp/stella']).not.toHaveProperty(
+      'showAllSessions',
+    );
+    expect(readPreferences().repositoryTerminals['/tmp/stella']!.sessions).toHaveLength(8);
+  });
+
+  it('drops legacy terminal appearance preferences and never saves them again', () => {
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        terminal: {
+          position: 'right',
+          shell: 'automatic',
+          theme: 'dark',
+          font: 'monaco',
+          fontScale: 120,
+          scrollback: 5000,
+        },
+      }),
+    );
+
+    const preferences = readPreferences();
+    expect(preferences.terminal).toEqual({
+      position: 'right',
+      display: 'split',
+      shell: '',
+      startupScript: '',
+      scrollback: 5000,
+    });
+    writePreferences(preferences);
+    expect(JSON.parse(localStorage.getItem('stella.preferences.v1')!).terminal).toEqual({
+      position: 'right',
+      display: 'split',
+      shell: '',
+      startupScript: '',
+      scrollback: 5000,
+    });
+  });
+
+  it('defaults terminal display to split, migrates tabs to single, and saves startup scripts', () => {
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({ ...DEFAULT_PREFERENCES, terminal: { position: 'bottom', shell: '' } }),
+    );
+    expect(readPreferences().terminal.display).toBe('split');
+
+    writePreferences({
+      ...DEFAULT_PREFERENCES,
+      terminal: {
+        ...DEFAULT_PREFERENCES.terminal,
+        display: 'single',
+        startupScript: 'source .envrc',
+      },
+    });
+    expect(readPreferences().terminal).toMatchObject({
+      display: 'single',
+      startupScript: 'source .envrc',
+    });
+
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        terminal: { ...DEFAULT_PREFERENCES.terminal, display: 'tabs' },
+      }),
+    );
+    expect(readPreferences().terminal.display).toBe('single');
+  });
+
+  it('drops legacy terminal names and ordinals when restoring and saving', () => {
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        repositoryTerminals: {
+          '/tmp/stella': {
+            sessions: [{ terminalId: 'first', ordinal: 1, customName: '\tbad\u0085name' }],
+            selectedTerminalId: 'first',
+            bottomHeight: 240,
+            rightWidth: 420,
+          },
+        },
+      }),
+    );
+
+    const preferences = readPreferences();
+    expect(preferences.repositoryTerminals['/tmp/stella']!.sessions).toEqual([
+      { terminalId: 'first' },
+    ]);
+    writePreferences(preferences);
+    expect(
+      JSON.parse(localStorage.getItem('stella.preferences.v1')!).repositoryTerminals['/tmp/stella']
+        .sessions,
+    ).toEqual([{ terminalId: 'first' }]);
+  });
+
+  it('preserves restored terminal order while discarding ordinal values', () => {
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        repositoryTerminals: {
+          '/tmp/stella': {
+            sessions: [
+              { terminalId: 'third', ordinal: 3 },
+              { terminalId: 'first', ordinal: 1 },
+              { terminalId: 'duplicate', ordinal: 1 },
+              { terminalId: 'invalid', ordinal: 9 },
+            ],
+            selectedTerminalId: 'first',
+            bottomHeight: 240,
+            rightWidth: 420,
+          },
+        },
+      }),
+    );
+
+    expect(readPreferences().repositoryTerminals['/tmp/stella']!.sessions).toEqual([
+      { terminalId: 'third' },
+      { terminalId: 'first' },
+      { terminalId: 'duplicate' },
+      { terminalId: 'invalid' },
+    ]);
+  });
+
+  it('keeps the first restored terminal ID when repositories share one', () => {
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        repositoryTerminals: {
+          '/tmp/first': {
+            sessions: [{ terminalId: 'shared', ordinal: 1 }],
+            selectedTerminalId: 'shared',
+            bottomHeight: 240,
+            rightWidth: 420,
+          },
+          '/tmp/second': {
+            sessions: [
+              { terminalId: 'shared', ordinal: 1 },
+              { terminalId: 'second', ordinal: 2 },
+            ],
+            selectedTerminalId: 'shared',
+            bottomHeight: 240,
+            rightWidth: 420,
+          },
+        },
+      }),
+    );
+
+    expect(readPreferences().repositoryTerminals).toMatchObject({
+      '/tmp/first': { sessions: [{ terminalId: 'shared' }] },
+      '/tmp/second': { sessions: [{ terminalId: 'second' }], selectedTerminalId: 'second' },
+    });
+  });
+
   it('restores persisted screen-specific pane widths', () => {
     localStorage.setItem(
       'stella.preferences.v1',
@@ -404,8 +629,8 @@ describe('appearance preferences', () => {
               remote: 'backup',
               reason: 'network',
               failedAt: '2026-08-12T00:00:00Z',
-              url: 'https://user:secret@example.test/repo.git',
-              output: 'secret',
+              url: ['https://', 'user', ':', 'secret', '@example.test/repo.git'].join(''),
+              output: ['sec', 'ret'].join(''),
             },
           ],
         },

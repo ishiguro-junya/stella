@@ -24,6 +24,7 @@ export interface ToolchainAdapter {
   status: () => Promise<ToolchainStatus>;
   setMode: (mode: ToolchainMode) => Promise<ToolchainStatus>;
   setIgnorePatterns: (patterns: string) => Promise<ToolchainStatus>;
+  reset?: () => Promise<ToolchainStatus>;
 }
 
 export function createTauriToolchainAdapter(): ToolchainAdapter {
@@ -37,5 +38,6 @@ export function createTauriToolchainAdapter(): ToolchainAdapter {
       invoke<ToolchainStatus>('toolchain_set_ignore_patterns', {
         request: { patterns },
       }),
+    reset: () => invoke<ToolchainStatus>('toolchain_reset'),
   };
 }

@@ -1387,7 +1387,7 @@ rename to new.png
     );
   });
 
-  it('keeps Commit left of Pull in the icon-only footer actions with Fetch last', () => {
+  it('keeps Terminal and Commit left of Pull in the icon-only footer actions with Fetch last', () => {
     render(
       <DiffView
         repo={repoSnapshot({ branch: { name: 'main', detached: false, ahead: 0, behind: 0 } })}
@@ -1403,7 +1403,7 @@ rename to new.png
       within(actions)
         .getAllByRole('button')
         .map((button) => button.textContent),
-    ).toEqual(['', '', '', '']);
+    ).toEqual(['', '', '', '', '']);
     const pull = screen.getByRole('button', { name: 'Pull' });
     expect(pull).toBeEnabled();
     expect(pull).toHaveClass('diff-action-button');
@@ -1418,6 +1418,50 @@ rename to new.png
       expect(action).not.toHaveAttribute('title');
       expect(action.querySelector('span')).not.toBeInTheDocument();
     }
+  });
+
+  it('restores the saved right terminal width while the sidebar is hidden', async () => {
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function getBoundingClientRect(this: HTMLElement) {
+        return this.classList.contains('diff-view') ? new DOMRect(0, 0, 960, 800) : new DOMRect();
+      });
+    render(
+      <DiffView
+        repo={repoSnapshot()}
+        adapter={adapterWithDiff()}
+        onAction={async () => undefined}
+        paneWidths={{ left: 360, right: 330 }}
+        sidebarVisible={false}
+        terminal={{
+          sessions: [{ terminalId: 'terminal' }],
+          selectedTerminalId: 'terminal',
+          bottomHeight: 240,
+          rightWidth: 420,
+          splitRatios: {},
+        }}
+        terminalPreferences={{
+          position: 'right',
+          display: 'split',
+          shell: '/bin/zsh',
+          startupScript: '',
+          scrollback: 10000,
+        }}
+        terminalOpen
+        onPaneWidthsChange={() => undefined}
+        onTerminalChange={() => undefined}
+        onTerminalPreferencesChange={() => undefined}
+        onTerminalOpenChange={() => undefined}
+        onTerminalMaximizedChange={() => undefined}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(document.querySelector<HTMLElement>('.terminal-panel')).toHaveStyle(
+        '--terminal-right-width: 420px',
+      ),
+    );
+    bounds.mockRestore();
   });
 
   it('keeps Commit open with its draft when submission fails', async () => {
