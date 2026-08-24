@@ -173,7 +173,7 @@ mise run dev
         │   ├── チェリーピックダイアログ
         │   ├── リバートダイアログ
         │   └── リセットダイアログ
-        ├── 活動ページ
+        ├── アクティビティページ
         ├── リポジトリ切り替えダイアログ
         │   ├── リポジトリを追加ダイアログ
         │   ├── リポジトリ情報を変更ダイアログ
@@ -189,9 +189,9 @@ mise run dev
 
 ![履歴の画面](screenshots/dark/history/history.png)
 
-### 活動の画面
+### アクティビティの画面
 
-![活動の画面](screenshots/dark/activity/activity.png)
+![アクティビティの画面](screenshots/dark/activity/activity.png)
 
 ### 設定の画面
 
