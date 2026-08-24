@@ -222,6 +222,9 @@ mise run dev
 - [ponytail](https://www.skills.sh/dietrichgebert/ponytail/ponytail)
 - [natural-japanese](https://www.skills.sh/coji/natural-japanese/natural-japanese)
 - [stop-ai-slop-jp](https://www.skills.sh/ikora128/stop-ai-slop-jp/stop-ai-slop-jp)
+- [no-ai-slop](https://www.skills.sh/petergyang/no-ai-slop/no-ai-slop)
+- [humanizer](https://www.skills.sh/blader/humanizer/humanizer)
+- [unslop](https://www.skills.sh/cursor/plugins/unslop)
 - [vercel-react-best-practices](https://www.skills.sh/vercel-labs/agent-skills/vercel-react-best-practices)
 - [frontend-design](https://www.skills.sh/anthropics/skills/frontend-design)
 
