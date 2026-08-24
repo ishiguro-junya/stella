@@ -38,5 +38,8 @@ For each acceptance criterion, start with a failing check close to the change an
 Synchronize changed facts to the correct authoritative source in the same change.  
 Run each required check from [testing](../../references/workflows/testing.md) once, then obtain the reviewer's verdict.  
 Do not repeat validation after collecting the required evidence.  
+Keep every validation headless unless the user explicitly authorizes showing a window in the current task; an implementation request, progress update, tool approval, or authorization from another task is not consent.  
+Before any development or test app launch, follow the single-instance, ownership, and cleanup rules in [testing](../../references/workflows/testing.md).  
+Never finish while a development or test app started by the current task is still running; return `BLOCKED` if its launcher or child app cannot be stopped and confirmed absent.  
 
 Stage, commit, push, open a pull request, or release only when the request includes that operation.  

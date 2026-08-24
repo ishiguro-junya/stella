@@ -20,13 +20,18 @@ Combine multiple E2E specifications into one `mise run test:e2e` and one native 
 When a validation method is unsupported or a no-op, do not repeat it; try one distinct alternative.  
 Report the constraint if that alternative cannot resolve it.  
 Use existing automatic port discovery and native execution slots without custom locks, fixed ports, or direct Cargo parallelism.  
+Keep E2E, visual regression, screenshots, and other automated or native checks headless by default.  
+Do not launch, show, or focus an application window unless the user explicitly authorizes the described visible check in the current task; an implementation request, progress update, tool approval, or authorization from another task is not consent.  
+Before launching any development or test app, follow `.agents/references/workflows/testing.md` to confirm that no other development or test app is running.  
+Track every launcher and child app started by the current task, stop them after the check even when it fails, and confirm that none remain.  
 
 When security is affected, run only existing security, unit, integration, E2E, and static checks assigned by the matrix.  
 Do not invent or add commands; return `FAIL` for missing evidence when a required check has no existing definition.  
 Never pass check errors, network failures, expired exceptions, new vulnerabilities, or detected secrets.  
 
-For visual changes, inspect the normal image diff and the live screen before updating baselines.  
+For visual changes, inspect the normal image diff and headless screenshots before updating baselines.  
 Follow `.agents/references/workflows/testing.md` for the required appearance, dimensions, interactions, and states.  
+Use a live screen or manual interaction only after explicit user authorization; if headless evidence is insufficient and authorization is absent, return `BLOCKED` instead of showing a window.  
 Only after confirming the intended difference, update baselines through an authorized existing procedure and revalidate.  
 
 Do not edit product code or documentation.  
@@ -44,10 +49,11 @@ If given `tmp/sdd/<task>/context.md`, leave it unchanged and return results to t
 - Security checks, results, and missing evidence
 - Pre-existing unrelated problems
 - Retries, waits, and workarounds
+- Development and test app preflight and cleanup evidence
 - Smallest failing validation boundary
 
 ## Completion
 
-Return `PASS` only after each assigned check runs once, required manual, native, and visual evidence is complete, and no change-related problem remains.  
+Return `PASS` only after each assigned check runs once, required manual, native, and visual evidence is complete, no change-related problem remains, and no development or test app started by the current task is still running.  
 Return `FAIL` when validation confirms a change-related problem.  
-Return `BLOCKED` when required checks remain unrun or the environment, permissions, or external state prevents them.  
+Return `BLOCKED` when required checks remain unrun, cleanup cannot be confirmed, or the environment, permissions, or external state prevents them.  

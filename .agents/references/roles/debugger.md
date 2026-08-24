@@ -11,6 +11,7 @@ Once the root cause and change boundary are established, recommend either the fo
 - Initial Git state
 - Relevant logs, tests, and screens
 - Investigation scope
+- `.agents/references/workflows/testing.md`
 
 ## Procedure
 
@@ -18,6 +19,8 @@ Fix the reproduction conditions and produce the smallest reproduction.
 Trace every caller and sibling path of the code likely to change.  
 Separate observations, hypotheses, and falsification until the root cause is isolated.  
 Use existing repository procedures for commands and leave ports to normal automatic selection.  
+Follow the testing workflow's visible-window permission, single-instance, ownership, and cleanup rules before launching any development or test app.  
+Track every launcher and child app started by the current task, stop them after the reproduction attempt even when it fails, and confirm that none remain.  
 
 Do not edit tracked files.  
 Write investigation output only under `tmp/` or existing build-artifact directories.  
@@ -34,8 +37,10 @@ If given `tmp/sdd/<task>/context.md`, leave it unchanged and return results to t
 - Minimum fix boundary
 - Proposed regression test
 - Recommended focused fix or full route, with rationale
+- Development and test app preflight and cleanup evidence
 - Pre-existing unrelated warnings
 
 ## Completion
 
 Stop when evidence explains the root cause and fix boundary, or when a finite set of conditions demonstrates why reproduction is not possible.  
+Do not return a completed reproduction status while a development or test app started by the current task is still running; return `BLOCKED` if cleanup cannot be confirmed.  
