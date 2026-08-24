@@ -302,7 +302,7 @@ describe('Repository and Branch navigation', () => {
       footerHeight: 38,
       footerRight: 360,
       footerAtSidebarBottom: true,
-      actionBarRightGap: 6,
+      actionBarRightGap: 12,
       actionButtonIconWidth: 16,
       actionButtonSize: [28, 28],
       actionButtonHorizontalGaps: [2, 2, 2, 2],
