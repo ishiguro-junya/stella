@@ -28,20 +28,27 @@ async function openSettingsCategory(category: SettingsCategory): Promise<void> {
 async function expectHeaderTooltip(label: string): Promise<void> {
   const selector = `.titlebar-actions button[aria-label="${label}"]`;
   const button = $(selector);
+  const triggerSelector = `.button-tooltip-trigger[aria-label="${label}"], ${selector}`;
   await expect(button).toHaveText('');
-  await button.moveTo();
+  await browser.execute((target) => {
+    document
+      .querySelector<HTMLElement>(target)
+      ?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  }, triggerSelector);
   await expect($('.app-tooltip')).toHaveText(label);
+  await browser.execute((target) => {
+    document
+      .querySelector<HTMLElement>(target)
+      ?.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+  }, triggerSelector);
+  await expect($('.app-tooltip')).not.toExist();
   await browser.execute(
-    (target, tooltipLabel) =>
-      document
-        .querySelector<HTMLElement>(
-          `.button-tooltip-trigger[aria-label="${tooltipLabel}"], ${target}`,
-        )
-        ?.focus(),
-    selector,
-    label,
+    (target) => document.querySelector<HTMLElement>(target)?.focus(),
+    triggerSelector,
   );
   await expect($('.app-tooltip')).toHaveText(label);
+  await browser.keys(['Escape']);
+  await expect($('.app-tooltip')).not.toExist();
 }
 
 describe('App shell and Settings', () => {
@@ -108,7 +115,7 @@ describe('App shell and Settings', () => {
   });
 
   it('suppresses Settings hover while moving categories with arrow keys', async () => {
-    await $('.titlebar-actions button:last-child').click();
+    await $('.titlebar-actions button[aria-label="設定"]').click();
     const navigation = $('.settings-category-navigation');
     const permissions = $('button[data-settings-category="permissions"]');
 
@@ -125,7 +132,7 @@ describe('App shell and Settings', () => {
   });
 
   it('applies and persists the selected text size and fonts', async () => {
-    await $('.titlebar-actions button:last-child').click();
+    await $('.titlebar-actions button[aria-label="設定"]').click();
     await openSettingsCategory('appearance');
     await selectSetting('font-size', '120');
     await selectSetting('ui-font', 'avenirNext');
@@ -175,7 +182,7 @@ describe('App shell and Settings', () => {
 
     await browser.refresh();
     await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 10_000 });
-    await $('.titlebar-actions button:last-child').click();
+    await $('.titlebar-actions button[aria-label="設定"]').click();
     await openSettingsCategory('appearance');
     await expect($('select[name="font-size"]')).toHaveValue('120');
     await expect($('select[name="ui-font"]')).toHaveValue('avenirNext');
@@ -197,7 +204,7 @@ describe('App shell and Settings', () => {
   });
 
   it('uses the native login shell and persists terminal placement and display settings', async () => {
-    await $('.titlebar-actions button:last-child').click();
+    await $('.titlebar-actions button[aria-label="設定"]').click();
     await openSettingsCategory('terminal');
     const terminalShell = $('input[name="terminal-shell"]');
     await browser.waitUntil(async () => (await terminalShell.getValue()).startsWith('/'), {
@@ -304,7 +311,9 @@ describe('App shell and Settings', () => {
   });
 
   it('opens Settings and applies language, appearance, Commit, stage, and toolchain settings', async () => {
-    const settings = $('.titlebar-actions button:last-child');
+    const settings = $(
+      '.titlebar-actions button[aria-label="設定"], .titlebar-actions button[aria-label="Settings"]',
+    );
     await settings.waitForClickable();
     await settings.click();
     await expect($('button[data-settings-category="general"]')).toBeFocused();

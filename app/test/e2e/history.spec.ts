@@ -372,7 +372,7 @@ describe('History', () => {
   });
 
   it('applies the shared line wrapping settings to the right pane Diff', async () => {
-    await $('button=設定').click();
+    await $('button[aria-label="設定"]').click();
     await selectSetting('editor-line-wrapping', 'enabled');
     await $('input[name="editor-wrap-column"]').setValue('80');
     await $('button[aria-label="変更履歴"]').click();
@@ -710,6 +710,18 @@ describe('History', () => {
     await commit.waitForDisplayed({ timeout: 20_000 });
     await commit.click();
 
+    await browser.waitUntil(
+      async () =>
+        browser.execute(() => {
+          const root = document.querySelector<HTMLElement>(
+            '.diff-surface diffs-container',
+          )?.shadowRoot;
+          return (
+            root?.querySelectorAll("[data-content] [data-line-type='change-addition']").length === 3
+          );
+        }),
+      { timeout: 10_000, timeoutMsg: 'The History copy fixture lines were not rendered.' },
+    );
     await browser.execute(() => {
       const root = document.querySelector<HTMLElement>('.diff-surface diffs-container')?.shadowRoot;
       const lines = [

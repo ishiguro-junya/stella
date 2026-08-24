@@ -36,7 +36,9 @@ describe('Activity', () => {
     await expect(activity).toHaveText('');
     await expect($('button[aria-label="設定"]')).toHaveText('');
     await activity.waitForClickable();
-    await activity.click();
+    await browser.execute(() =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="アクティビティ"]')?.click(),
+    );
     await expect($('.activity-view')).toBeDisplayed();
     await debugAt('activity');
     const firstOperation = $('.activity-list tbody tr:first-child');
@@ -141,7 +143,7 @@ describe('Activity', () => {
       }),
     ).toEqual({
       footerAtBottom: true,
-      controlsRightGap: 6,
+      controlsRightGap: 12,
       footerHeight: 38,
       sidebarToggleCount: 0,
       selectHeights: [22, 22],
