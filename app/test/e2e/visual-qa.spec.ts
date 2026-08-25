@@ -91,7 +91,9 @@ async function withVisualRepository(
 
 const readTooltipPlacement = async () =>
   browser.execute(() => {
-    const trigger = document.querySelector<HTMLElement>('button[aria-label="Fetch"]')!;
+    const trigger = document.querySelector<HTMLElement>(
+      '.button-tooltip-trigger[aria-label="Fetch"], button[aria-label="Fetch"]',
+    )!;
     const tooltip = document.querySelector<HTMLElement>('.app-tooltip')!;
     const triggerRect = trigger.getBoundingClientRect();
     const tooltipRect = tooltip.getBoundingClientRect();
@@ -112,9 +114,10 @@ async function captureTooltip(
   expectedColors: { background: string; foreground: string },
 ): Promise<void> {
   await setLogicalWindowSize(1280, 800);
-  await expect($('button[aria-label="Fetch"]')).toBeEnabled();
   await browser.execute(() => {
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Fetch"]');
+    const trigger = document.querySelector<HTMLElement>(
+      '.button-tooltip-trigger[aria-label="Fetch"], button[aria-label="Fetch"]',
+    );
     trigger?.focus();
     // 非表示のネイティブWebViewではfocus()がイベントを発火しないため、同じfocusinを明示的に送る。
     trigger?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
