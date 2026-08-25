@@ -41,9 +41,10 @@ jobs:
           git cat-file -e "${BASE_SHA}^{commit}"
 
           git checkout --detach "$BASE_SHA"
+          # Use the target's capture driver so both revisions render the same scenarios.
+          git checkout "$TARGET_SHA" -- app/test/e2e/visual-qa.spec.ts
           mise run setup
-          # Native tooltip focus can be flaky on a fresh macOS runner, so retry once.
-          mise run test:visual-regression --update || mise run test:visual-regression --update
+          mise run test:visual-regression --update
 
           git checkout --detach "$TARGET_SHA"
           mise run setup

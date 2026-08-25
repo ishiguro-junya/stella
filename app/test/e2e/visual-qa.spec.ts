@@ -113,7 +113,10 @@ async function captureTooltip(
 ): Promise<void> {
   await setLogicalWindowSize(1280, 800);
   await browser.execute(() => {
-    document.querySelector<HTMLButtonElement>('button[aria-label="Fetch"]')?.focus();
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Fetch"]');
+    trigger?.focus();
+    // 非表示のネイティブWebViewではfocus()がイベントを発火しないため、同じfocusinを明示的に送る。
+    trigger?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   });
   await expect($('.app-tooltip')).toBeDisplayed();
   await browser.waitUntil(async () => {
