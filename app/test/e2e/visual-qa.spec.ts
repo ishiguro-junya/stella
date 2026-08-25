@@ -118,7 +118,25 @@ async function captureTooltip(
     const trigger = document.querySelector<HTMLElement>(
       '.button-tooltip-trigger[aria-label="Fetch"], button[aria-label="Fetch"]',
     );
-    trigger?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    // 非表示のWebViewではhover遅延が停止するため、このイベントが登録するタイマーだけ進める。
+    const nativeSetTimeout = window.setTimeout;
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- browser.executeがコールバックだけをWebViewへ送るため、このスコープに置く。
+    const immediateSetTimeout = (
+      handler: TimerHandler,
+      _timeout?: number,
+      ...args: unknown[]
+    ): number => {
+      queueMicrotask(() => {
+        if (typeof handler === 'function') handler(...args);
+      });
+      return 0;
+    };
+    Reflect.set(window, 'setTimeout', immediateSetTimeout);
+    try {
+      trigger?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    } finally {
+      Reflect.set(window, 'setTimeout', nativeSetTimeout);
+    }
   });
   await expect($('.app-tooltip')).toBeDisplayed();
   await browser.waitUntil(async () => {
