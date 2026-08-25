@@ -76,7 +76,7 @@ mise run dev
 ├── .agents/                # AIエージェントの共通知識
 │   ├── references/         # 仕様、運用手順、役割契約
 │   └── skills/             # 開発経路ごとのスキル
-├── .github/workflows/      # CI、手動リリース、Homebrew Caskを検証するGitHub Actions
+├── .github/workflows/      # 手動リリースとHomebrew Caskを検証するGitHub Actions
 ├── .markdownlint-rules/    # リポジトリ固有のMarkdown検査
 ├── Casks/                  # Homebrew Caskの定義
 ├── app/                    # アプリ本体

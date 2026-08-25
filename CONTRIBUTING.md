@@ -51,7 +51,7 @@ Rustを構築する開発アプリと検査は、全worktreeで1つのネイテ�
 コミットは変更理由ごとに分け、Conventional Commits形式で記述します。  
 `type`と任意の`scope`は英語、説明は日本語にします。  
 プッシュ前には`mise run ci --smoke`、コミット時にはCocogittoによるコミットメッセージの検査が実行されます。  
-プルリクエストと`main`へのプッシュでは、GitHub Actionsが比較元のビジュアルリグレッション基準画像を作成し、`mise run ci`と`mise run build`を実行します。  
+GitHub Actionsでは、手動リリースとHomebrew Caskの検証のみを実行します。  
 変更を提出する前には`mise run ci`でフルテストまで確認します。  
 
 ## プルリクエストを作成する

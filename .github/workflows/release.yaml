@@ -7,7 +7,6 @@ on:
         type: string
 
 permissions:
-  actions: read
   contents: read
 
 concurrency:
@@ -16,7 +15,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate input and CI
+    name: Validate input
     runs-on: macos-26
     timeout-minutes: 10
     outputs:
@@ -24,31 +23,15 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
 
     steps:
-      - name: Validate input and CI
+      - name: Validate input
         id: version
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = "refs/heads/main"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "version must be SemVer without a build suffix" >&2
-            exit 1
-          fi
-
-          if ! gh run list \
-            --repo "$GITHUB_REPOSITORY" \
-            --workflow ci.yml \
-            --branch main \
-            --event push \
-            --commit "$GITHUB_SHA" \
-            --status success \
-            --limit 1 \
-            --json databaseId \
-            --jq '.[0].databaseId' \
-            | grep -q .; then
-            echo "the same commit has no successful CI run" >&2
             exit 1
           fi
 
@@ -68,7 +51,7 @@ jobs:
       VERSION: ${{ needs.validate.outputs.version }}
       TAG: ${{ needs.validate.outputs.tag }}
       REPOSITORY: ${{ github.repository }}
-      # 対象SHAのフルCIは公開前に完了済みのため、fresh runnerのpre-pushは実行しない。
+      # 配布物とCaskはこのワークフロー内で検証するため、プッシュ前フックは実行しない。
       LEFTHOOK: '0'
 
     steps:
