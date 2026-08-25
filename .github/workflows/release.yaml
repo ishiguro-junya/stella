@@ -125,7 +125,7 @@ jobs:
           test -n "$STELLA_UPDATER_PRIVATE_KEY_PASSWORD"
           release_dir="tmp/release-$VERSION"
           mkdir -p "$release_dir"
-          key_path="$release_dir/updater.key"
+          key_path="$PWD/$release_dir/updater.key"
           umask 077
           printf '%s' "$STELLA_UPDATER_PRIVATE_KEY" > "$key_path"
           trap 'rm -f "$key_path"' EXIT
