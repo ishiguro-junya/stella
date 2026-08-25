@@ -42,7 +42,8 @@ jobs:
 
           git checkout --detach "$BASE_SHA"
           mise run setup
-          mise run test:visual-regression --update
+          # Native tooltip focus can be flaky on a fresh macOS runner, so retry once.
+          mise run test:visual-regression --update || mise run test:visual-regression --update
 
           git checkout --detach "$TARGET_SHA"
           mise run setup
