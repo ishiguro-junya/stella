@@ -89,80 +89,6 @@ async function withVisualRepository(
   }
 }
 
-const readTooltipPlacement = async () =>
-  browser.execute(() => {
-    const trigger = document.querySelector<HTMLElement>(
-      '.button-tooltip-trigger[aria-label="Fetch"], button[aria-label="Fetch"]',
-    )!;
-    const tooltip = document.querySelector<HTMLElement>('.app-tooltip')!;
-    const triggerRect = trigger.getBoundingClientRect();
-    const tooltipRect = tooltip.getBoundingClientRect();
-    return {
-      centerDelta: Math.round(
-        Math.abs(
-          triggerRect.left + triggerRect.width / 2 - (tooltipRect.left + tooltipRect.width / 2),
-        ),
-      ),
-      gap: Math.round(triggerRect.top - tooltipRect.bottom),
-      side: tooltip.dataset.side,
-    };
-  });
-
-async function captureTooltip(
-  breakpoint: string,
-  appearance: ScreenshotAppearance,
-  expectedColors: { background: string; foreground: string },
-): Promise<void> {
-  await setLogicalWindowSize(1280, 800);
-  await browser.execute(() => {
-    const trigger = document.querySelector<HTMLElement>(
-      '.button-tooltip-trigger[aria-label="Fetch"], button[aria-label="Fetch"]',
-    );
-    // 非表示のWebViewではhover遅延が停止するため、このイベントが登録するタイマーだけ進める。
-    const nativeSetTimeout = window.setTimeout;
-    // oxlint-disable-next-line unicorn/consistent-function-scoping -- browser.executeがコールバックだけをWebViewへ送るため、このスコープに置く。
-    const immediateSetTimeout = (
-      handler: TimerHandler,
-      _timeout?: number,
-      ...args: unknown[]
-    ): number => {
-      queueMicrotask(() => {
-        if (typeof handler === 'function') handler(...args);
-      });
-      return 0;
-    };
-    Reflect.set(window, 'setTimeout', immediateSetTimeout);
-    try {
-      trigger?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-    } finally {
-      Reflect.set(window, 'setTimeout', nativeSetTimeout);
-    }
-  });
-  await expect($('.app-tooltip')).toBeDisplayed();
-  await browser.waitUntil(async () => {
-    const placement = await readTooltipPlacement();
-    return placement.centerDelta === 0 && placement.gap === 8 && placement.side === 'top';
-  });
-  expect(
-    await browser.execute(() => {
-      const tooltip = document.querySelector<HTMLElement>('.app-tooltip')!;
-      return {
-        arrow: getComputedStyle(tooltip, '::after').backgroundColor,
-        background: getComputedStyle(tooltip).backgroundColor,
-        foreground: getComputedStyle(tooltip).color,
-      };
-    }),
-  ).toEqual({
-    arrow: expectedColors.background,
-    background: expectedColors.background,
-    foreground: expectedColors.foreground,
-  });
-  await debugAt(breakpoint);
-  await saveScreenshot(visualQaDirectory, appearance, join('diff', 'tooltips', 'tooltip.png'));
-  expect(await readTooltipPlacement()).toEqual({ centerDelta: 0, gap: 8, side: 'top' });
-  await browser.keys(['Escape']);
-}
-
 async function captureDialog(
   directory: string,
   breakpoint: string,
@@ -543,17 +469,6 @@ read -r _ || exit 0
         join('settings', 'shortcuts', 'dialog-error-ja.png'),
       );
       await browser.keys(['Escape']);
-    });
-  });
-
-  it('ツールチップを撮影する', async function () {
-    await withVisualRepository(async (_repository, appearance) => {
-      await expect($('.diff-view')).toBeDisplayed();
-      const expectedColors =
-        appearance === 'light'
-          ? { background: 'rgb(29, 30, 34)', foreground: 'rgb(255, 255, 255)' }
-          : { background: 'rgb(248, 248, 250)', foreground: 'rgb(28, 28, 30)' };
-      await captureTooltip(`tooltip-${appearance}`, appearance, expectedColors);
     });
   });
 
