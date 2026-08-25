@@ -1,4 +1,4 @@
-name: Homebrew Caskを検証
+name: Verify Homebrew Cask
 
 on:
   pull_request:
@@ -31,10 +31,10 @@ jobs:
       HOMEBREW_NO_AUTOREMOVE: '1'
 
     steps:
-      - name: Tapを取得
+      - name: Checkout tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: CaskをTapとして登録
+      - name: Register Cask tap
         env:
           TAP_NAME: ishiguro-junya/stella
           CASK_NAME: ishiguro-junya/stella/stella
@@ -42,7 +42,7 @@ jobs:
           brew tap "$TAP_NAME" "$GITHUB_WORKSPACE"
           brew trust --cask "$CASK_NAME"
 
-      - name: Caskを監査
+      - name: Audit Cask
         env:
           CASK_NAME: ishiguro-junya/stella/stella
         run: |
@@ -50,7 +50,7 @@ jobs:
           # 完全修飾したCask名で配布するため、homebrew/coreの同名Formulaとの既知の衝突だけを除外する。
           brew audit --cask --strict --except=token_conflicts "$CASK_NAME"
 
-      - name: 更新スクリプトの冪等性を確認
+      - name: Verify update script idempotency
         run: |
           # Rubyへ正規表現をそのまま渡すため、シェル展開は行わない。
           # shellcheck disable=SC2016
@@ -60,7 +60,7 @@ jobs:
           ruby scripts/update-stella-cask.rb "$version" "$sha256"
           git diff --exit-code
 
-      - name: Caskをインストールして確認
+      - name: Install and verify Cask
         env:
           CASK_NAME: ishiguro-junya/stella/stella
         run: |

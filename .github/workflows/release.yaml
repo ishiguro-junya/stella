@@ -1,0 +1,291 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate input and CI
+    runs-on: macos-26
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      tag: ${{ steps.version.outputs.tag }}
+
+    steps:
+      - name: Validate input and CI
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "version must be SemVer without a build suffix" >&2
+            exit 1
+          fi
+
+          if ! gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow ci.yml \
+            --branch main \
+            --event push \
+            --commit "$GITHUB_SHA" \
+            --status success \
+            --limit 1 \
+            --json databaseId \
+            --jq '.[0].databaseId' \
+            | grep -q .; then
+            echo "the same commit has no successful CI run" >&2
+            exit 1
+          fi
+
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Release ${{ needs.validate.outputs.version }}
+    needs: validate
+    runs-on: macos-26
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      TAG: ${{ needs.validate.outputs.tag }}
+      REPOSITORY: ${{ github.repository }}
+      # 対象SHAのフルCIは公開前に完了済みのため、fresh runnerのpre-pushは実行しない。
+      LEFTHOOK: '0'
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
+
+      - name: Validate release target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin main --tags --force
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          test -z "$(git status --porcelain)"
+          ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null
+          release_dir="tmp/release-$VERSION"
+          mkdir -p "$release_dir"
+          target_error="$release_dir/${TAG}.error"
+          if gh api "repos/$REPOSITORY/releases/tags/$TAG" --silent >/dev/null 2> "$target_error"; then
+            echo "release already exists: $TAG" >&2
+            exit 1
+          else
+            status=$?
+          fi
+          if [ "$status" -ne 1 ] || ! grep -Fq '(HTTP 404)' "$target_error"; then
+            cat "$target_error" >&2
+            exit "$status"
+          fi
+          for feed in updater-prerelease updater-stable; do
+            error_file="$release_dir/${feed}.error"
+            if gh api "repos/$REPOSITORY/releases/tags/$feed" --silent >/dev/null 2> "$error_file"; then
+              continue
+            else
+              status=$?
+            fi
+            if [ "$status" -ne 1 ] || ! grep -Fq '(HTTP 404)' "$error_file"; then
+              cat "$error_file" >&2
+              exit "$status"
+            fi
+            if [ "$feed" = updater-prerelease ]; then
+              title="Stella prerelease update feed"
+              notes="アプリのプレリリース向け自動更新情報です。"
+            else
+              title="Stella stable update feed"
+              notes="アプリの安定版向け自動更新情報です。"
+            fi
+            gh release create "$feed" \
+              --repo "$REPOSITORY" \
+              --title "$title" \
+              --notes "$notes" \
+              --prerelease
+          done
+
+      - name: Set up build environment
+        run: mise run setup
+
+      - name: Build signed app
+        env:
+          STELLA_UPDATER_PRIVATE_KEY: ${{ secrets.STELLA_UPDATER_PRIVATE_KEY }}
+          STELLA_UPDATER_PRIVATE_KEY_PASSWORD: ${{ secrets.STELLA_UPDATER_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$STELLA_UPDATER_PRIVATE_KEY"
+          test -n "$STELLA_UPDATER_PRIVATE_KEY_PASSWORD"
+          release_dir="tmp/release-$VERSION"
+          mkdir -p "$release_dir"
+          key_path="$release_dir/updater.key"
+          umask 077
+          printf '%s' "$STELLA_UPDATER_PRIVATE_KEY" > "$key_path"
+          trap 'rm -f "$key_path"' EXIT
+          TAURI_SIGNING_PRIVATE_KEY="$key_path" \
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$STELLA_UPDATER_PRIVATE_KEY_PASSWORD" \
+            pnpm exec tauri build \
+              --config app/native/tauri.updater.conf.json \
+              --config "{\"version\":\"$VERSION\"}"
+
+      - name: Verify distribution app
+        run: |
+          set -euo pipefail
+          app_path=target/release/bundle/macos/Stella.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_path/Contents/Info.plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist")" = "com.emuni.stella"
+          file "$app_path/Contents/MacOS/stella" | grep -q arm64
+          node --import tsx scripts/toolchain.mts release-gate "$app_path"
+          codesign --verify --deep --strict --verbose=4 "$app_path"
+
+      - name: Create artifacts and release notes
+        run: |
+          set -euo pipefail
+          release_dir="tmp/release-$VERSION"
+          archive="$release_dir/Stella_${VERSION}_arm64.zip"
+          updater_archive="$release_dir/Stella_${VERSION}_aarch64.app.tar.gz"
+          updater_signature="${updater_archive}.sig"
+          notes="$release_dir/release-notes.md"
+          manifest="$release_dir/latest.json"
+          git_archive="$(node -p "require('./toolchain.lock.json').components.git.archive")"
+
+          ditto -c -k --keepParent target/release/bundle/macos/Stella.app "$archive"
+          cp target/release/bundle/macos/Stella.app.tar.gz "$updater_archive"
+          cp target/release/bundle/macos/Stella.app.tar.gz.sig "$updater_signature"
+          cp "tmp/toolchain/downloads/$git_archive" "$release_dir/$git_archive"
+
+          previous_tag="$(git tag --merged HEAD --list 'v*' --sort=-v:refname | head -n 1)"
+          {
+            printf '# Stella %s\n\n' "$VERSION"
+            printf '## 変更内容\n\n'
+            if [ -n "$previous_tag" ]; then
+              git log --format='- %s' "$previous_tag..HEAD" --invert-grep --grep='^chore(cask):'
+            else
+              git log --format='- %s' HEAD --invert-grep --grep='^chore(cask):'
+            fi
+            printf '\n## 動作環境\n\nApple Siliconを搭載したmacOS 26.0以降。\n'
+            if [[ "$VERSION" == *-* ]]; then
+              printf '\n## プレリリース\n\nこのリリースはプレリリースです。\n'
+            fi
+            printf '\n## 署名\n\nアドホック署名であり、配布元の本人性、Appleによる検査、公証は保証しません。\n'
+          } > "$notes"
+
+          node --import tsx scripts/create-updater-manifest.mts \
+            "$VERSION" "$notes" "$updater_archive" "$updater_signature" "$manifest"
+          jq -e \
+            --arg version "$VERSION" \
+            --arg archive "Stella_${VERSION}_aarch64.app.tar.gz" \
+            '.version == $version and (.platforms["darwin-aarch64"].url | endswith($archive))' \
+            "$manifest" >/dev/null
+          shasum -a 256 "$archive" "$release_dir/$git_archive"
+          echo "release_dir=$release_dir" >> "$GITHUB_ENV"
+          echo "archive=$archive" >> "$GITHUB_ENV"
+          echo "updater_archive=$updater_archive" >> "$GITHUB_ENV"
+          echo "updater_signature=$updater_signature" >> "$GITHUB_ENV"
+          echo "manifest=$manifest" >> "$GITHUB_ENV"
+          echo "git_source=$release_dir/$git_archive" >> "$GITHUB_ENV"
+          echo "archive_sha256=$(shasum -a 256 "$archive" | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Verify Cask update
+        run: |
+          set -euo pipefail
+          ruby scripts/update-stella-cask.rb "$VERSION" "$archive_sha256"
+          ruby -c scripts/update-stella-cask.rb
+          brew style Casks/stella.rb
+          git diff --check
+          test "$(git diff --name-only)" = "Casks/stella.rb"
+
+      - name: Create tag and draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git tag -a "$TAG" -m "Stella $VERSION" "$GITHUB_SHA"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/$REPOSITORY.git" "$TAG"
+          release_flags=(--draft --verify-tag)
+          if [[ "$VERSION" == *-* ]]; then release_flags+=(--prerelease); fi
+          gh release create "$TAG" \
+            "$archive" \
+            "$updater_archive" \
+            "$updater_signature" \
+            "$git_source" \
+            --repo "$REPOSITORY" \
+            --title "Stella $VERSION" \
+            --notes-file "$release_dir/release-notes.md" \
+            "${release_flags[@]}"
+          gh release view "$TAG" \
+            --repo "$REPOSITORY" \
+            --json isDraft,assets > "$release_dir/draft-release.json"
+          jq -e \
+            --arg updater "Stella_${VERSION}_aarch64.app.tar.gz" \
+            --arg signature "Stella_${VERSION}_aarch64.app.tar.gz.sig" \
+            --arg archive "Stella_${VERSION}_arm64.zip" \
+            --arg git_archive "$(basename "$git_source")" \
+            '.isDraft and (([.assets[].name] | sort) == ([$updater, $signature, $archive, $git_archive] | sort))' \
+            "$release_dir/draft-release.json" >/dev/null
+
+      - name: Publish release and update feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$REPOSITORY" --draft=false
+          gh release upload updater-prerelease "$manifest" --repo "$REPOSITORY" --clobber
+          if [[ "$VERSION" != *-* ]]; then
+            gh release upload updater-stable "$manifest" --repo "$REPOSITORY" --clobber
+          fi
+
+      - name: Publish Cask and wait for verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STELLA_RELEASE_TOKEN: ${{ secrets.STELLA_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$STELLA_RELEASE_TOKEN"
+          git add Casks/stella.rb
+          git commit -m "chore(cask): Stella $TAGへ更新"
+          cask_sha="$(git rev-parse HEAD)"
+          git push "https://x-access-token:${STELLA_RELEASE_TOKEN}@github.com/$REPOSITORY.git" HEAD:main
+
+          cask_run_id=
+          for _ in {1..30}; do
+            cask_run_id="$(gh run list \
+              --repo "$REPOSITORY" \
+              --workflow homebrew-cask.yml \
+              --branch main \
+              --event push \
+              --commit "$cask_sha" \
+              --limit 1 \
+              --json databaseId \
+              --jq '.[0].databaseId')"
+            [ -n "$cask_run_id" ] && break
+            sleep 5
+          done
+          test -n "$cask_run_id"
+          gh run watch "$cask_run_id" --repo "$REPOSITORY" --exit-status

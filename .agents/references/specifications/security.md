@@ -78,5 +78,6 @@ TruffleHogの許可対象は`.trufflehog-allowlist`を正本とし、生値で�
 
 ## 公開用の署名鍵
 
-自動更新用の秘密鍵とキーチェーンのパスワードはリポジトリ外で管理し、検査、ログ、証跡へ含めません。  
+自動更新用の秘密鍵、パスワード、Cask公開用トークンは、GitHub Actionsの保護された`release` Environmentで管理し、リポジトリ、検査、ログ、証跡へ含めません。  
+署名に使う秘密情報は`STELLA_UPDATER_PRIVATE_KEY`と`STELLA_UPDATER_PRIVATE_KEY_PASSWORD`、Cask公開用トークンは`STELLA_RELEASE_TOKEN`とします。  
 鍵の準備、署名、成果物の確認、公開操作は[リリース](../workflows/release.md)に従います。  
