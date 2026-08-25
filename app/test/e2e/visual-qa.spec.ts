@@ -112,6 +112,7 @@ async function captureTooltip(
   expectedColors: { background: string; foreground: string },
 ): Promise<void> {
   await setLogicalWindowSize(1280, 800);
+  await expect($('button[aria-label="Fetch"]')).toBeEnabled();
   await browser.execute(() => {
     const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Fetch"]');
     trigger?.focus();
