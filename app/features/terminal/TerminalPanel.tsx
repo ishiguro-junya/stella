@@ -987,6 +987,7 @@ export function TerminalPanel({
                         onMetadataChange(next);
                       }}
                       onKeyDown={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.altKey) return;
                         const currentIndex = displayedSessions.indexOf(session);
                         const right =
                           displayedSessions[

@@ -310,6 +310,28 @@ describe('ConflictSurface', () => {
     expect(current).toHaveAttribute('aria-selected', 'true');
   });
 
+  it.each([
+    ['ArrowLeft', 'incoming', { metaKey: true }],
+    ['ArrowRight', 'current', { ctrlKey: true }],
+    ['Home', 'incoming', { shiftKey: true }],
+    ['End', 'current', { altKey: true }],
+  ] as const)(
+    'does not switch comparison tabs with %s when a modifier is held',
+    (key, activeTab, modifiers) => {
+      render(<ConflictSurface document={conflictDocument()} actions={actions()} />);
+      const current = screen.getByRole('tab', { name: 'Current' });
+      const incoming = screen.getByRole('tab', { name: 'Incoming' });
+      const active = activeTab === 'current' ? current : incoming;
+
+      fireEvent.click(active);
+      active.focus();
+      fireEvent.keyDown(active, { key, ...modifiers });
+
+      expect(active).toHaveFocus();
+      expect(active).toHaveAttribute('aria-selected', 'true');
+    },
+  );
+
   it('shows one fixed resolution group for the selected conflict block', async () => {
     const user = userEvent.setup();
     const firstBlock = conflictDocument().blocks[0];

@@ -4,12 +4,15 @@ import '@wdio/tauri-service';
 import {
   debugAt,
   expectInteractiveSelectedColors,
+  openRepository,
   resetApp,
   selectSetting,
 } from './support/app.js';
+import { createEmptyRepository, removeFixture } from './support/fixtures.js';
 
 type SettingsCategory =
   | 'general'
+  | 'shortcuts'
   | 'permissions'
   | 'appearance'
   | 'diff'
@@ -129,6 +132,135 @@ describe('App shell and Settings', () => {
         ?.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
     });
     await expect(navigation).not.toHaveElementClass('is-keyboard-navigating');
+  });
+
+  it('records shortcuts from the dialog cancel button without offering removal or reloading on Command-R', async () => {
+    await $('.titlebar-actions button[aria-label="設定"]').click();
+    await openSettingsCategory('shortcuts');
+    const commit = await browser.tauri.execute(
+      () =>
+        [...document.querySelectorAll<HTMLButtonElement>('.shortcut-binding-button')].find(
+          (button) => button.ariaLabel?.startsWith('コミット、'),
+        )?.ariaLabel,
+    );
+    const commitButton = $(`button[aria-label="${commit}"]`);
+    await commitButton.click();
+    const dialog = $('[role="dialog"]');
+    await expect(dialog).toBeDisplayed();
+    const candidateInput = dialog.$('#shortcut-recording-candidate');
+    await expect(candidateInput).toBeDisplayed();
+    await expect(candidateInput).toBeFocused();
+    await expect(dialog.$('button=保存')).toBeDisabled();
+    await browser.keys(['Tab']);
+    await expect(dialog.$('button=キャンセル')).toBeFocused();
+    const shortcutControlMetrics = await browser.tauri.execute(() => {
+      const button = [
+        ...document.querySelectorAll<HTMLButtonElement>('.shortcut-binding-button'),
+      ].find((element) => element.ariaLabel?.startsWith('コミット、'));
+      const standardButtons = document.querySelectorAll<HTMLButtonElement>(
+        '#settings-category-shortcuts .settings-panel > .app-button:not(.shortcut-binding-button)',
+      );
+      const standardButton = standardButtons[0];
+      const current = document.querySelector<HTMLElement>('#shortcut-recording-current');
+      const candidate = document.querySelector<HTMLElement>('#shortcut-recording-candidate');
+      return {
+        buttonHeight: button?.getBoundingClientRect().height ?? 0,
+        standardButtonCount: standardButtons.length,
+        standardButtonHeight: standardButton?.getBoundingClientRect().height ?? 0,
+        buttonFontSize: button ? getComputedStyle(button).fontSize : '',
+        standardButtonFontSize: standardButton ? getComputedStyle(standardButton).fontSize : '',
+        buttonFontWeight: button ? getComputedStyle(button).fontWeight : '',
+        standardButtonFontWeight: standardButton ? getComputedStyle(standardButton).fontWeight : '',
+        buttonLabel: button?.textContent?.trim() ?? '',
+        currentHeight: current?.getBoundingClientRect().height ?? 0,
+        currentFontSize: current ? getComputedStyle(current).fontSize : '',
+        currentFontWeight: current ? getComputedStyle(current).fontWeight : '',
+        currentWidth: current?.getBoundingClientRect().width ?? 0,
+        currentJustifyContent: current ? getComputedStyle(current).justifyContent : '',
+        currentOpacity: current ? getComputedStyle(current).opacity : '',
+        candidateWidth: candidate?.getBoundingClientRect().width ?? 0,
+      };
+    });
+    expect(shortcutControlMetrics.standardButtonCount).toBe(1);
+    expect(shortcutControlMetrics.buttonHeight).toBe(shortcutControlMetrics.standardButtonHeight);
+    expect(shortcutControlMetrics.buttonFontSize).toBe(
+      shortcutControlMetrics.standardButtonFontSize,
+    );
+    expect(shortcutControlMetrics.buttonFontWeight).toBe(
+      shortcutControlMetrics.standardButtonFontWeight,
+    );
+    expect(shortcutControlMetrics.buttonLabel).toBe('⌘ + ←');
+    expect(shortcutControlMetrics.buttonLabel).not.toContain('変更');
+    expect(shortcutControlMetrics.currentHeight).toBe(shortcutControlMetrics.standardButtonHeight);
+    expect(shortcutControlMetrics.currentFontSize).toBe(
+      shortcutControlMetrics.standardButtonFontSize,
+    );
+    expect(shortcutControlMetrics.currentFontWeight).toBe(
+      shortcutControlMetrics.standardButtonFontWeight,
+    );
+    expect(shortcutControlMetrics.currentWidth).toBe(160);
+    expect(shortcutControlMetrics.candidateWidth).toBe(160);
+    expect(shortcutControlMetrics.currentJustifyContent).toBe('flex-start');
+    expect(shortcutControlMetrics.currentOpacity).toBe('1');
+    await browser.keys(['Meta', '1']);
+    await expect(dialog.$('[role="alert"]')).toBeDisplayed();
+    await expect(dialog.$('button=保存')).toBeDisabled();
+    await expect($('button=解除')).not.toExist();
+    await browser.keys(['Meta', 'r']);
+    await expect(dialog).toBeDisplayed();
+    await browser.keys(['Meta', 'k']);
+    await expect(dialog.$('button=保存')).toBeEnabled();
+    expect(
+      await browser.tauri.execute(() => {
+        const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
+        const button = [
+          ...document.querySelectorAll<HTMLButtonElement>('.shortcut-binding-button'),
+        ].find((element) => element.ariaLabel?.startsWith('コミット、'));
+        return {
+          commit: preferences.shortcuts?.commit ?? null,
+          label: button?.textContent?.trim() ?? '',
+        };
+      }),
+    ).toEqual({ commit: { key: 'ArrowLeft', meta: true }, label: '⌘ + ←' });
+    await dialog.$('button=保存').click();
+    await expect(dialog).not.toExist();
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(
+          () =>
+            JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}').shortcuts?.commit
+              ?.key,
+        )) === 'K',
+      { timeoutMsg: 'The reassigned shortcut was not saved.' },
+    );
+  });
+
+  it('opens the repository switcher with Command-R and runs a reassigned shortcut', async () => {
+    const repositoryPath = await createEmptyRepository('shortcut-settings');
+    try {
+      await openRepository(repositoryPath);
+      await $('.titlebar-actions button[aria-label="設定"]').click();
+      await openSettingsCategory('shortcuts');
+      await browser.keys(['Meta', 'r']);
+      await expect($('[role="dialog"]')).toBeDisplayed();
+      await browser.keys(['Escape']);
+
+      const commit = await browser.tauri.execute(
+        () =>
+          [...document.querySelectorAll<HTMLButtonElement>('.shortcut-binding-button')].find(
+            (button) => button.ariaLabel?.startsWith('コミット、'),
+          )?.ariaLabel,
+      );
+      await $(`button[aria-label="${commit}"]`).click();
+      await browser.keys(['Meta', 'k']);
+      await $('button=保存').click();
+      await expect($('[role="dialog"]')).not.toExist();
+      await $('.titlebar-actions button[aria-label="変更差分"]').click();
+      await browser.keys(['Meta', 'k']);
+      await expect($('[role="dialog"][aria-labelledby="commit-dialog-title"]')).toBeDisplayed();
+    } finally {
+      await removeFixture(repositoryPath);
+    }
   });
 
   it('applies and persists the selected text size and fonts', async () => {

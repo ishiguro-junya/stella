@@ -608,6 +608,59 @@ interface SurfaceSelectionAnchor {
   patchActionable: boolean;
 }
 
+interface RenderedLine {
+  number: number;
+  patchActionable: boolean;
+}
+
+function lineBelongsToSide(lineType: string | undefined, side: SurfaceSelection['side']): boolean {
+  return (
+    lineType === 'context' ||
+    lineType === 'context-expanded' ||
+    (side === 'additions' && lineType === 'change-addition') ||
+    (side === 'deletions' && lineType === 'change-deletion')
+  );
+}
+
+function renderedLines(
+  surface: HTMLElement,
+  side: SurfaceSelection['side'],
+  itemId: string | undefined,
+): RenderedLine[] {
+  return [...surface.querySelectorAll<HTMLElement>('diffs-container')].flatMap((host) => {
+    if (itemId !== undefined && host.dataset.stellaItemId !== itemId) return [];
+    const root = host.shadowRoot;
+    if (!root) return [];
+    const sideRoot =
+      root.querySelector<HTMLElement>(`[data-${side}]`) ??
+      root.querySelector<HTMLElement>('[data-unified]');
+    if (!sideRoot) return [];
+    return [...sideRoot.querySelectorAll<HTMLElement>('[data-column-number]')].flatMap((line) => {
+      const number = Number(line.textContent);
+      const lineType = line.dataset.lineType;
+      return Number.isFinite(number) && lineBelongsToSide(lineType, side)
+        ? [{ number, patchActionable: lineType?.startsWith('change-') ?? false }]
+        : [];
+    });
+  });
+}
+
+function renderedRangePatchActionable(
+  lines: RenderedLine[],
+  startLine: number,
+  endLine: number,
+): boolean {
+  const startIndex = lines.findIndex((line) => line.number === startLine);
+  const endIndex = lines.findIndex((line) => line.number === endLine);
+  return (
+    startIndex >= 0 &&
+    endIndex >= 0 &&
+    lines
+      .slice(Math.min(startIndex, endIndex), Math.max(startIndex, endIndex) + 1)
+      .every((line) => line.patchActionable)
+  );
+}
+
 function isDiffPostRenderInstance(instance: unknown): instance is DiffPostRenderInstance {
   return typeof instance === 'object' && instance !== null && 'fileDiff' in instance;
 }
@@ -757,6 +810,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
     initialSelection?.patchActionable ?? true,
   );
   const selectionAnchorRef = useRef<SurfaceSelectionAnchor | null>(null);
+  const selectionFocusRef = useRef<SurfaceSelectionAnchor | null>(null);
   const surfaceRef = useRef<HTMLElement>(null);
   const initialSelectionRef = useRef(initialSelection);
   const onSelectionChangeRef = useRef(onSelectionChange);
@@ -819,6 +873,14 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       ? {
           ...(restored.itemId ? { itemId: restored.itemId } : {}),
           lineNumber: restored.startLine,
+          side: restored.side,
+          patchActionable: restored.patchActionable,
+        }
+      : null;
+    selectionFocusRef.current = restored
+      ? {
+          ...(restored.itemId ? { itemId: restored.itemId } : {}),
+          lineNumber: restored.endLine,
           side: restored.side,
           patchActionable: restored.patchActionable,
         }
@@ -928,8 +990,11 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       }
       const fileDiff = isDiffPostRenderInstance(instance) ? instance.fileDiff : undefined;
       const root = node.shadowRoot;
-      if (!root || !fileDiff || !hunkControlsRef.current.action || fileDiff.hunks.length === 0)
-        return;
+      if (!root || !fileDiff) return;
+      const itemId = itemIdByFileDiffRef.current.get(fileDiff);
+      if (itemId) node.dataset.stellaItemId = itemId;
+      else delete node.dataset.stellaItemId;
+      if (!hunkControlsRef.current.action || fileDiff.hunks.length === 0) return;
       renderedHunkHostsRef.current.set(node, fileDiff);
 
       node
@@ -943,9 +1008,6 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
         )
         .forEach((item) => item.remove());
 
-      const itemId = itemIdByFileDiffRef.current.get(fileDiff);
-      if (itemId) node.dataset.stellaItemId = itemId;
-      else delete node.dataset.stellaItemId;
       const unifiedCode = root.querySelector<HTMLElement>('[data-unified]');
       const deletionCode = root.querySelector<HTMLElement>('[data-deletions]');
       const additionCode = root.querySelector<HTMLElement>('[data-additions]');
@@ -1014,7 +1076,17 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
         side: props.annotationSide,
         endSide: props.annotationSide,
       };
-      const patchActionable = linePatchActionable && (!extendsFromAnchor || anchor.patchActionable);
+      const surface = surfaceRef.current;
+      const patchActionable = extendsFromAnchor
+        ? Boolean(
+            surface &&
+            renderedRangePatchActionable(
+              renderedLines(surface, props.annotationSide, itemId),
+              anchor.lineNumber,
+              props.lineNumber,
+            ),
+          )
+        : linePatchActionable;
       if (!extendsFromAnchor) {
         selectionAnchorRef.current = {
           ...(itemId ? { itemId } : {}),
@@ -1023,6 +1095,12 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
           patchActionable: linePatchActionable,
         };
       }
+      selectionFocusRef.current = {
+        ...(itemId ? { itemId } : {}),
+        lineNumber: props.lineNumber,
+        side: props.annotationSide,
+        patchActionable: linePatchActionable,
+      };
       if (source.kind === 'codeView') {
         if (!itemId) return;
         setCodeViewSelection({ id: itemId, range });
@@ -1058,17 +1136,43 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       controlledSelection: selectable,
       lineHoverHighlight: selectable ? ('line' as const) : ('disabled' as const),
       onLineClick: selectClickedLine,
-      ...(hasHunkAction ? { onPostRender: enhanceHunkSeparators } : {}),
+      onPostRender: enhanceHunkSeparators,
       tokenizeMaxLineLength: performanceMode ? 0 : 2_000,
       lineDiffType: performanceMode ? ('none' as const) : ('word-alt' as const),
-      onLineSelectionChange: (range: SelectedLineRange | null) => {
+      onLineSelectionChange: (range: SelectedLineRange | null, latest?: { item: CodeViewItem }) => {
         if (range) surfaceRef.current?.focus({ preventScroll: true });
-        setSelection(range);
-        setSelectionPatchActionable(true);
+        const itemId = source.kind === 'codeView' ? latest?.item.id : undefined;
+        const patchActionable =
+          range?.side && surfaceRef.current && (source.kind !== 'codeView' || itemId)
+            ? renderedRangePatchActionable(
+                renderedLines(surfaceRef.current, range.side, itemId),
+                range.start,
+                range.end,
+              )
+            : !range;
+        if (source.kind === 'codeView') {
+          setCodeViewSelection(range && itemId ? { id: itemId, range } : null);
+        } else {
+          setSelection(range);
+        }
+        setSelectionPatchActionable(patchActionable);
         selectionAnchorRef.current = range?.side
-          ? { lineNumber: range.start, side: range.side, patchActionable: true }
+          ? {
+              ...(itemId ? { itemId } : {}),
+              lineNumber: range.start,
+              side: range.side,
+              patchActionable,
+            }
           : null;
-        onSelectionChange?.(toSurfaceSelection(range));
+        selectionFocusRef.current = range?.side
+          ? {
+              ...(itemId ? { itemId } : {}),
+              lineNumber: range.end,
+              side: range.side,
+              patchActionable,
+            }
+          : null;
+        onSelectionChange?.(toSurfaceSelection(range, itemId, patchActionable));
       },
     }),
     [
@@ -1076,7 +1180,6 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       diffStyle,
       effectiveSingleFileCollapsed,
       enhanceHunkSeparators,
-      hasHunkAction,
       hunkSeparators,
       lineWrapping,
       onSelectionChange,
@@ -1085,6 +1188,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       selectClickedLine,
       showFileHeaders,
       stickyFileHeaders,
+      source.kind,
       wrapColumn,
     ],
   );
@@ -1105,6 +1209,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
         setCodeViewSelection(null);
         setSelectionPatchActionable(true);
         selectionAnchorRef.current = null;
+        selectionFocusRef.current = null;
         onSelectionChange?.(null);
       },
     }),
@@ -1219,6 +1324,14 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
               patchActionable: true,
             }
           : null;
+        selectionFocusRef.current = next?.range.side
+          ? {
+              itemId: next.id,
+              lineNumber: next.range.end,
+              side: next.range.side,
+              patchActionable: true,
+            }
+          : null;
         onSelectionChange?.(toSurfaceSelection(next?.range ?? null, next?.id));
       }}
       disableWorkerPool={disableWorkerPool}
@@ -1263,17 +1376,114 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
 
   useEffect(() => {
     const surface = surfaceRef.current;
-    if (!surface || !activeSelection || !onSelectionCopy) return undefined;
+    if (!surface || (!onSelectionCopy && !onSelectionContextMenu && !selectable)) return undefined;
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'c') return;
+      if (
+        (event.metaKey || event.ctrlKey || event.altKey) &&
+        event.key !== 'c' &&
+        event.key !== 'C'
+      )
+        return;
       const text = selectedLineTextFromSurface(surface);
-      if (!text) return;
-      event.preventDefault();
-      onSelectionCopy(text);
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && text) {
+        event.preventDefault();
+        onSelectionCopy?.(text);
+      } else if (
+        activeSelection &&
+        onSelectionContextMenu &&
+        text &&
+        (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+      ) {
+        event.preventDefault();
+        const bounds = surface.getBoundingClientRect();
+        onSelectionContextMenu(activeSelection, { x: bounds.left, y: bounds.top }, text);
+      } else if (selectable && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+        let current = activeSelection ?? {
+          side: 'additions' as const,
+          startLine: 0,
+          endLine: 0,
+          patchActionable: true,
+          ...(source.kind === 'codeView' && codeViewItems[0]
+            ? { itemId: codeViewItems[0].id }
+            : {}),
+        };
+        let lines = renderedLines(surface, current.side, current.itemId);
+        if (!activeSelection && lines.length === 0) {
+          current = { ...current, side: 'deletions' };
+          lines = renderedLines(surface, current.side, current.itemId);
+        }
+        const first = lines[0]?.number;
+        const last = lines.at(-1)?.number;
+        if (first === undefined || last === undefined) return;
+        const focus = selectionFocusRef.current;
+        const currentLine =
+          focus?.side === current.side && focus.itemId === current.itemId
+            ? focus.lineNumber
+            : event.shiftKey
+              ? current.endLine
+              : current.startLine || first;
+        const currentIndex = Math.max(
+          0,
+          lines.findIndex((line) => line.number === currentLine),
+        );
+        event.preventDefault();
+        const nextLine =
+          event.key === 'Home'
+            ? first
+            : event.key === 'End'
+              ? last
+              : lines[
+                  Math.min(
+                    lines.length - 1,
+                    Math.max(0, currentIndex + (event.key === 'ArrowUp' ? -1 : 1)),
+                  )
+                ]!.number;
+        const anchor =
+          event.shiftKey &&
+          selectionAnchorRef.current?.side === current.side &&
+          selectionAnchorRef.current.itemId === current.itemId
+            ? selectionAnchorRef.current.lineNumber
+            : nextLine;
+        const next: SurfaceSelection = {
+          ...(current.itemId ? { itemId: current.itemId } : {}),
+          side: current.side,
+          startLine: Math.min(anchor, nextLine),
+          endLine: Math.max(anchor, nextLine),
+          patchActionable: renderedRangePatchActionable(lines, anchor, nextLine),
+        };
+        selectionAnchorRef.current = {
+          ...(current.itemId ? { itemId: current.itemId } : {}),
+          lineNumber: anchor,
+          side: current.side,
+          patchActionable: next.patchActionable,
+        };
+        selectionFocusRef.current = {
+          ...(current.itemId ? { itemId: current.itemId } : {}),
+          lineNumber: nextLine,
+          side: current.side,
+          patchActionable: next.patchActionable,
+        };
+        const range = toSelectedLineRange(next)!;
+        if (source.kind === 'codeView' && next.itemId) {
+          setCodeViewSelection({ id: next.itemId, range });
+        } else {
+          setSelection(range);
+        }
+        setSelectionPatchActionable(next.patchActionable);
+        onSelectionChange?.(next);
+      }
     };
     surface.addEventListener('keydown', handleKeyDown);
     return () => surface.removeEventListener('keydown', handleKeyDown);
-  }, [activeSelection, onSelectionCopy]);
+  }, [
+    activeSelection,
+    codeViewItems,
+    onSelectionChange,
+    onSelectionContextMenu,
+    onSelectionCopy,
+    selectable,
+    source.kind,
+  ]);
 
   useEffect(() => {
     const surface = surfaceRef.current;
@@ -1291,7 +1501,8 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       data-wrap-column={normalizedWrapColumn}
       aria-label={resolvedAriaLabel}
       aria-keyshortcuts={onSelectionCopy ? 'Meta+C' : undefined}
-      tabIndex={-1}
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 差分本文のキーボード行選択を受け付けるため。
+      tabIndex={selectable ? 0 : -1}
       hidden={collapsed === true}
     >
       <DiffErrorBoundary key={source.cacheKey} fallback={fallback}>

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 interface MockCodeViewProps {
   items?: MockCodeViewItem[];
   options?: MockPatchDiffOptions;
+  selectedLines?: CodeViewLineSelection | null;
   onSelectedLinesChange?: (selection: CodeViewLineSelection | null) => void;
   renderCustomHeader?: (item: MockCodeViewItem) => ReactNode;
   renderAnnotation?: (annotation: MockAnnotation, item: MockCodeViewItem) => ReactNode;
@@ -49,7 +50,10 @@ interface MockPatchDiffOptions {
   disableFileHeader?: boolean;
   hunkSeparators?: 'simple' | 'line-info-basic';
   collapsed?: boolean;
-  onLineSelectionChange?: (range: SelectedLineRange | null) => void;
+  onLineSelectionChange?: (
+    range: SelectedLineRange | null,
+    latest?: { item: MockCodeViewItem },
+  ) => void;
   onLineClick?: (props: {
     annotationSide: 'additions' | 'deletions';
     event: PointerEvent;
@@ -562,6 +566,15 @@ describe('DiffSurface line selection', () => {
         onSelectionChange={onSelectionChange}
       />,
     );
+    const surface = screen.getByLabelText('Diff');
+    const host = document.createElement('diffs-container');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<div data-additions>
+      <span data-column-number data-line-type="change-addition">1</span>
+      <span data-column-number data-line-type="change-addition">2</span>
+      <span data-column-number data-line-type="change-addition">3</span>
+    </div>`;
+    surface.append(host);
     const onLineSelectionChange =
       patchDiffPropsMock.mock.lastCall?.[0].options.onLineSelectionChange;
     expect(onLineSelectionChange).toBeTypeOf('function');
@@ -594,6 +607,49 @@ describe('DiffSurface line selection', () => {
     );
 
     expect(onSelectionChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it('does not enable patch actions for a dragged range that crosses a context row', () => {
+    const onSelectionChange = vi.fn<(selection: SurfaceSelection | null) => void>();
+    render(
+      <DiffSurface
+        source={{
+          kind: 'patch',
+          patch: PATCH,
+          path: 'example.txt',
+          cacheKey: 'revision-1',
+        }}
+        selectable
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    const surface = screen.getByLabelText('Diff');
+    const host = document.createElement('diffs-container');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<div data-additions>
+      <span data-column-number data-line-type="change-addition">1</span>
+      <span data-column-number data-line-type="context">2</span>
+      <span data-column-number data-line-type="change-addition">3</span>
+    </div>`;
+    surface.append(host);
+    const onLineSelectionChange =
+      patchDiffPropsMock.mock.lastCall?.[0].options.onLineSelectionChange;
+
+    act(() =>
+      onLineSelectionChange?.({
+        start: 1,
+        end: 3,
+        side: 'additions',
+        endSide: 'additions',
+      }),
+    );
+
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      side: 'additions',
+      startLine: 1,
+      endLine: 3,
+      patchActionable: false,
+    });
   });
 
   it('restores an initial selection when the Diff is shown again', () => {
@@ -761,6 +817,16 @@ describe('DiffSurface line selection', () => {
         onSelectionChange={onSelectionChange}
       />,
     );
+    const surface = screen.getByLabelText('Diff');
+    const host = document.createElement('diffs-container');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<div data-additions>
+      <span data-column-number data-line-type="change-addition">2</span>
+      <span data-column-number data-line-type="change-addition">3</span>
+      <span data-column-number data-line-type="change-addition">4</span>
+      <span data-column-number data-line-type="change-addition">5</span>
+    </div>`;
+    surface.append(host);
     const clickLine = (lineNumber: number, shiftKey = false): void => {
       const onLineClick = patchDiffPropsMock.mock.lastCall?.[0].options.onLineClick;
       if (!onLineClick) return;
@@ -790,6 +856,307 @@ describe('DiffSurface line selection', () => {
       side: 'additions',
       endSide: 'additions',
     });
+  });
+
+  it('does not enable patch actions when a Shift-click range crosses a context row', () => {
+    const onSelectionChange = vi.fn<(selection: SurfaceSelection | null) => void>();
+    render(
+      <DiffSurface
+        source={{
+          kind: 'patch',
+          patch: PATCH,
+          path: 'example.txt',
+          cacheKey: 'revision-1',
+        }}
+        selectable
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    const surface = screen.getByLabelText('Diff');
+    const host = document.createElement('diffs-container');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<div data-additions>
+      <span data-column-number data-line-type="change-addition">2</span>
+      <span data-column-number data-line-type="context">3</span>
+      <span data-column-number data-line-type="change-addition">4</span>
+    </div>`;
+    surface.append(host);
+    const clickLine = (lineNumber: number, shiftKey = false): void => {
+      const onLineClick = patchDiffPropsMock.mock.lastCall?.[0].options.onLineClick;
+      if (!onLineClick) return;
+      Reflect.apply(onLineClick, undefined, [
+        {
+          annotationSide: 'additions',
+          event: new MouseEvent('click', { shiftKey }),
+          lineNumber,
+          lineType: 'change-addition',
+          numberColumn: false,
+        },
+      ]);
+    };
+
+    act(() => clickLine(2));
+    act(() => clickLine(4, true));
+
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      side: 'additions',
+      startLine: 2,
+      endLine: 4,
+      patchActionable: false,
+    });
+  });
+
+  it('moves the keyboard selection through lines and opens its context menu', () => {
+    const onSelectionChange = vi.fn<(selection: SurfaceSelection | null) => void>();
+    const onSelectionContextMenu =
+      vi.fn<(selection: SurfaceSelection, point: { x: number; y: number }, text: string) => void>();
+    render(
+      <DiffSurface
+        source={{
+          kind: 'patch',
+          patch: PATCH,
+          path: 'example.txt',
+          cacheKey: 'revision-1',
+        }}
+        selectable
+        onSelectionChange={onSelectionChange}
+        onSelectionContextMenu={onSelectionContextMenu}
+      />,
+    );
+    const surface = screen.getByLabelText('Diff');
+    const host = document.createElement('diffs-container');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<div data-unified>
+      <span data-column-number data-line-type="change-addition">1</span><span data-line data-selected-line>one</span>
+      <span data-column-number data-line-type="context">2</span><span data-line data-selected-line>two</span>
+      <span data-column-number data-line-type="change-addition">3</span><span data-line data-selected-line>three</span>
+    </div>`;
+    surface.append(host);
+    surface.focus();
+
+    fireEvent.keyDown(surface, { key: 'End' });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      side: 'additions',
+      startLine: 3,
+      endLine: 3,
+      patchActionable: true,
+    });
+    fireEvent.keyDown(surface, { key: 'Home', shiftKey: true });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      side: 'additions',
+      startLine: 1,
+      endLine: 3,
+      patchActionable: false,
+    });
+    fireEvent.keyDown(surface, { key: 'ArrowDown' });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      side: 'additions',
+      startLine: 2,
+      endLine: 2,
+      patchActionable: false,
+    });
+    fireEvent.keyDown(surface, { key: 'F10', shiftKey: true });
+    expect(onSelectionContextMenu).toHaveBeenCalledWith(
+      { side: 'additions', startLine: 2, endLine: 2, patchActionable: false },
+      { x: 0, y: 0 },
+      'one\ntwo\nthree',
+    );
+  });
+
+  it('keeps unified deletion navigation on deletion and context rows', () => {
+    const onSelectionChange = vi.fn<(selection: SurfaceSelection | null) => void>();
+    render(
+      <DiffSurface
+        source={{ kind: 'patch', patch: PATCH, path: 'example.txt', cacheKey: 'revision-1' }}
+        selectable
+        initialSelection={{
+          side: 'deletions',
+          startLine: 1,
+          endLine: 1,
+          patchActionable: true,
+        }}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    const surface = screen.getByLabelText('Diff');
+    const host = document.createElement('diffs-container');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<div data-unified>
+      <span data-column-number data-line-type="change-deletion">1</span>
+      <span data-column-number data-line-type="change-addition">2</span>
+      <span data-column-number data-line-type="change-deletion">3</span>
+    </div>`;
+    surface.append(host);
+
+    fireEvent.keyDown(surface, { key: 'ArrowDown' });
+
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      side: 'deletions',
+      startLine: 3,
+      endLine: 3,
+      patchActionable: true,
+    });
+  });
+
+  it('moves through rendered lines in the active side without creating hunk gaps', () => {
+    const onSelectionChange = vi.fn<(selection: SurfaceSelection | null) => void>();
+    render(
+      <DiffSurface
+        source={{ kind: 'patch', patch: PATCH, path: 'example.txt', cacheKey: 'revision-1' }}
+        selectable
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    const surface = screen.getByLabelText('Diff');
+    const host = document.createElement('diffs-container');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML =
+      '<div data-additions><span data-column-number data-line-type="change-addition">2</span><span data-column-number data-line-type="change-addition">8</span></div><div data-deletions><span data-column-number data-line-type="change-deletion">1</span><span data-column-number data-line-type="change-deletion">4</span></div>';
+    surface.append(host);
+
+    fireEvent.keyDown(surface, { key: 'End' });
+    fireEvent.keyDown(surface, { key: 'ArrowUp' });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      side: 'additions',
+      startLine: 2,
+      endLine: 2,
+      patchActionable: true,
+    });
+  });
+
+  it('keeps CodeView keyboard selection inside the current rendered item', () => {
+    const first = { name: 'first.txt', type: 'change' as const, hunks: [] };
+    const second = { name: 'second.txt', type: 'change' as const, hunks: [] };
+    parsePatchFilesMock.mockReturnValue([{ files: [first, second] }]);
+    const onSelectionChange = vi.fn<(selection: SurfaceSelection | null) => void>();
+    render(
+      <DiffSurface
+        source={{ kind: 'codeView', patch: PATCH, cacheKey: 'revision-1' }}
+        selectable
+        initialSelection={{
+          itemId: 'revision-1:0:1',
+          side: 'additions',
+          startLine: 8,
+          endLine: 8,
+          patchActionable: true,
+        }}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    const onPostRender = codeViewPropsMock.mock.lastCall?.[0].options?.onPostRender;
+    const surface = screen.getByLabelText('Diff');
+    for (const [fileDiff, lines] of [
+      [first, '1'],
+      [second, '8 11'],
+    ] as const) {
+      const host = document.createElement('diffs-container');
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = `<div data-additions>${lines
+        .split(' ')
+        .map((line) => `<span data-column-number data-line-type="change-addition">${line}</span>`)
+        .join('')}</div>`;
+      onPostRender?.(host, { fileDiff }, 'mount');
+      surface.append(host);
+    }
+
+    fireEvent.keyDown(surface, { key: 'ArrowDown' });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      itemId: 'revision-1:0:1',
+      side: 'additions',
+      startLine: 11,
+      endLine: 11,
+      patchActionable: true,
+    });
+  });
+
+  it('keeps CodeView dragged selection scoped to its rendered item', () => {
+    const first = { name: 'first.txt', type: 'change' as const, hunks: [] };
+    const second = { name: 'second.txt', type: 'change' as const, hunks: [] };
+    parsePatchFilesMock.mockReturnValue([{ files: [first, second] }]);
+    const onSelectionChange = vi.fn<(selection: SurfaceSelection | null) => void>();
+    render(
+      <DiffSurface
+        source={{ kind: 'codeView', patch: PATCH, cacheKey: 'revision-1' }}
+        selectable
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    const onPostRender = codeViewPropsMock.mock.lastCall?.[0].options?.onPostRender;
+    const surface = screen.getByLabelText('Diff');
+    for (const [fileDiff, lineTypes] of [
+      [first, ['change-addition', 'change-addition', 'change-addition']],
+      [second, ['change-addition', 'context', 'change-addition']],
+    ] as const) {
+      const host = document.createElement('diffs-container');
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = `<div data-additions>${lineTypes
+        .map(
+          (lineType, index) =>
+            `<span data-column-number data-line-type="${lineType}">${index + 1}</span>`,
+        )
+        .join('')}</div>`;
+      onPostRender?.(host, { fileDiff }, 'mount');
+      surface.append(host);
+    }
+    const onLineSelectionChange =
+      codeViewPropsMock.mock.lastCall?.[0].options?.onLineSelectionChange;
+    const item = codeViewPropsMock.mock.lastCall?.[0].items?.[1];
+    expect(onLineSelectionChange).toBeTypeOf('function');
+    if (!item) throw new Error('Second CodeView item was not rendered.');
+
+    act(() =>
+      onLineSelectionChange?.(
+        { start: 1, end: 3, side: 'additions', endSide: 'additions' },
+        { item },
+      ),
+    );
+
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      itemId: 'revision-1:0:1',
+      side: 'additions',
+      startLine: 1,
+      endLine: 3,
+      patchActionable: false,
+    });
+    expect(codeViewPropsMock.mock.lastCall?.[0].selectedLines).toEqual({
+      id: 'revision-1:0:1',
+      range: { start: 1, end: 3, side: 'additions', endSide: 'additions' },
+    });
+  });
+
+  it('starts deletion-only split diffs from their rendered deletion side', () => {
+    const onSelectionChange = vi.fn<(selection: SurfaceSelection | null) => void>();
+    render(
+      <DiffSurface
+        source={{ kind: 'patch', patch: PATCH, path: 'example.txt', cacheKey: 'revision-1' }}
+        diffStyle="split"
+        selectable
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    const surface = screen.getByLabelText('Diff');
+    const host = document.createElement('diffs-container');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML =
+      '<div data-deletions><span data-column-number data-line-type="change-deletion">4</span><span data-column-number data-line-type="change-deletion">7</span></div>';
+    surface.append(host);
+
+    fireEvent.keyDown(surface, { key: 'End' });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({
+      side: 'deletions',
+      startLine: 7,
+      endLine: 7,
+      patchActionable: true,
+    });
+  });
+
+  it('removes non-selectable diff surfaces from the tab order', () => {
+    render(
+      <DiffSurface
+        source={{ kind: 'patch', patch: PATCH, path: 'example.txt', cacheKey: 'revision-1' }}
+      />,
+    );
+    expect(screen.getByLabelText('Diff')).toHaveAttribute('tabindex', '-1');
   });
 
   it('returns selected line contents through the context menu without DOM text selection', () => {

@@ -32,6 +32,7 @@ export interface FileEditorSurfaceProps {
   lineWrapping?: boolean | undefined;
   wrapColumn?: number | undefined;
   initialScrollLine?: number | undefined;
+  shortcut?: string | undefined;
   leadingHeaderActions?: ReactNode | undefined;
   headerActions?: ReactNode | undefined;
   displayRequestRef?: RefObject<(() => void) | null> | undefined;
@@ -56,6 +57,7 @@ export function FileEditorSurface({
   lineWrapping = false,
   wrapColumn,
   initialScrollLine,
+  shortcut,
   leadingHeaderActions,
   headerActions,
   displayRequestRef,
@@ -224,6 +226,7 @@ export function FileEditorSurface({
             displayDisabled={busy || saving}
             onDisplay={requestDisplay}
             onEdit={() => undefined}
+            {...(shortcut ? { shortcut } : {})}
           />
           {headerActions}
         </div>

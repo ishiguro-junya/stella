@@ -50,11 +50,11 @@ export function DialogFooter({ className, ...props }: HTMLAttributes<HTMLElement
 }
 
 const FOCUSABLE = [
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[href]',
+  "button:not([disabled]):not([tabindex='-1'])",
+  "input:not([disabled]):not([tabindex='-1'])",
+  "select:not([disabled]):not([tabindex='-1'])",
+  "textarea:not([disabled]):not([tabindex='-1'])",
+  "[href]:not([tabindex='-1'])",
   "[tabindex]:not([tabindex='-1'])",
 ].join(',');
 
@@ -123,9 +123,18 @@ export function Dialog({
       const first = focusable[0];
       const last = focusable.at(-1);
       if (!first || !last) return;
-      if (event.shiftKey && document.activeElement === first) {
+      if (
+        event.shiftKey &&
+        (document.activeElement === first ||
+          (initial !== null && document.activeElement === initial && !focusable.includes(initial)))
+      ) {
         event.preventDefault();
         last.focus();
+      } else if (!event.shiftKey && document.activeElement === initial) {
+        event.preventDefault();
+        const initialIndex = initial ? focusable.indexOf(initial) : -1;
+        const next = focusable.at(initialIndex + 1) ?? first;
+        next.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
         event.preventDefault();
         first.focus();

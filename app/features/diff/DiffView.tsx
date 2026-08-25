@@ -89,6 +89,7 @@ import { DiffFileList, type StageTransitionRequest } from './DiffFileList';
 import { FileActionMenu, type FileActionKind, type FileActionMenuPoint } from './FileActionMenu';
 import { FileEditorSurface, type FileEditorSaveInput } from './FileEditorSurface';
 import { FileViewModeToggle } from './FileViewModeToggle';
+import { shortcutAriaKeyshortcuts, type ShortcutMap } from '../settings/shortcuts';
 
 const TERMINAL_RIGHT_MIN_WIDTH = 320;
 const TERMINAL_RIGHT_MAX_WIDTH = 640;
@@ -156,6 +157,17 @@ export interface DiffViewProps {
   onTerminalPreferencesChange?: ((next: TerminalPreferences) => void) | undefined;
   onTerminalOpenChange?: ((open: boolean) => void) | undefined;
   onTerminalMaximizedChange?: ((maximized: boolean) => void) | undefined;
+  onShortcutHandlerChange?:
+    | ((
+        handler:
+          | ((action: 'commit' | 'pull' | 'push' | 'fetch' | 'editFile' | 'imagePreview') => void)
+          | undefined,
+      ) => void)
+    | undefined;
+  shortcuts?: Pick<
+    ShortcutMap,
+    'terminal' | 'commit' | 'pull' | 'push' | 'fetch' | 'editFile' | 'imagePreview'
+  >;
 }
 
 function settleAction(promise: Promise<unknown>): void {
@@ -198,6 +210,7 @@ function supportsPartialDiffActions(document: DiffDocument, entry: ChangeEntry):
     !document.truncated &&
     !patchContainsMultipleFiles(document.patch) &&
     entry.area !== 'conflicted' &&
+    entry.area !== 'untracked' &&
     (entry.status === 'added' || entry.status === 'modified' || entry.status === 'deleted')
   );
 }
@@ -252,6 +265,8 @@ export function DiffView({
   onTerminalPreferencesChange,
   onTerminalOpenChange,
   onTerminalMaximizedChange,
+  onShortcutHandlerChange,
+  shortcuts,
 }: DiffViewProps) {
   const { t, message, formatNumber } = useI18n();
   const viewRef = useRef<HTMLDivElement>(null);
@@ -336,6 +351,12 @@ export function DiffView({
   const conflictQueryIdRef = useRef(0);
   const unsavedLeaveHandleRef = useRef<UnsavedChangesHandle | null>(null);
   const fileDisplayRequestRef = useRef<(() => void) | null>(null);
+  const runFileActionRef = useRef<
+    ((entries: ChangeEntry[], action: FileActionKind) => Promise<void>) | undefined
+  >(undefined);
+  const setImagePreviewEnabledRef = useRef<((key: string, enabled: boolean) => void) | undefined>(
+    undefined,
+  );
   const fileQueryIdRef = useRef(0);
   const syncedExternalConflictRef = useRef<ConflictDocument | undefined>(undefined);
   const pendingStageSelectionRef = useRef<
@@ -471,7 +492,6 @@ export function DiffView({
   const partialSelectionEligible = Boolean(
     visibleDiff && displayedSelected && supportsPartialDiffActions(visibleDiff, displayedSelected),
   );
-  const lineSelectionEnabled = partialSelectionEligible && !repositoryActionsDisabled;
   const reportRuntimeError = useCallback(
     (title: string, cause: unknown, fallback: string): void => {
       if (isWorkspaceErrorHandled(cause)) return;
@@ -515,6 +535,7 @@ export function DiffView({
       setSelectionMenuContext(undefined);
     }
   };
+  setImagePreviewEnabledRef.current = setImagePreviewEnabled;
 
   const setImageProbeResult = (key: string, previewable: boolean): void => {
     setImageProbeResults((current) => {
@@ -549,6 +570,40 @@ export function DiffView({
     visibleImageProbeResult !== false &&
     (!visibleImagePreviewShown || visibleImagePreviewPressed),
   );
+  const shortcutImageDiff = multipleFilesSelected
+    ? multiDiffs.find(
+        (document) =>
+          document.area === displayedSelected?.area && document.path === displayedSelected.path,
+      )
+    : visibleDiff;
+  const shortcutImageKey = shortcutImageDiff
+    ? `${shortcutImageDiff.area}:${shortcutImageDiff.path}`
+    : '';
+  const shortcutImageDeferred = Boolean(
+    shortcutImageDiff &&
+    multipleFilesSelected &&
+    multiDiffsSoftLimited &&
+    collapsedMultiDiffKeys.has(`${shortcutImageDiff.area}:${shortcutImageDiff.path}`),
+  );
+  const shortcutImageDisplayable = Boolean(
+    shortcutImageDiff && !shortcutImageDiff.truncated && !shortcutImageDeferred,
+  );
+  const shortcutImageCandidate =
+    shortcutImageDiff && shortcutImageDisplayable
+      ? imageDiffCandidates(shortcutImageDiff.patch, shortcutImageDiff.diffId).find(
+          (candidate) => candidate.path === shortcutImageDiff.path,
+        )
+      : undefined;
+  const shortcutImageProbeResult = shortcutImageDiff
+    ? imageProbeResults.get(`${shortcutImageKey}:${shortcutImageDiff.diffId}`)
+    : undefined;
+  const shortcutImageToggleAvailable = Boolean(
+    shortcutImageCandidate &&
+    shortcutImageProbeResult !== false &&
+    imagePreviewToggleAvailable(shortcutImageDiff?.path),
+  );
+  const shortcutImagePreviewPressed =
+    shortcutImageToggleAvailable && !disabledImagePreviewKeys.has(shortcutImageKey);
 
   useEffect(() => {
     if (busy) {
@@ -1038,7 +1093,7 @@ export function DiffView({
       return;
     }
     setSelectionItemId(surfaceSelection.itemId);
-    setSelectionPatchActionable(surfaceSelection.patchActionable);
+    setSelectionPatchActionable(surfaceSelection.patchActionable && partialSelectionEligible);
     if (
       restoredDiffSelection &&
       (restoredDiffSelection.itemId !== surfaceSelection.itemId ||
@@ -1372,6 +1427,59 @@ export function DiffView({
     }
     await onAction({ kind: 'fileAction', paths, operation: action });
   };
+  runFileActionRef.current = runFileAction;
+
+  useEffect(() => {
+    if (!onShortcutHandlerChange) return undefined;
+    const handler = (
+      action: 'commit' | 'pull' | 'push' | 'fetch' | 'editFile' | 'imagePreview',
+    ): void => {
+      if (action === 'commit') {
+        if (!busy && !unsavedDirty) setCommitDialogOpen(true);
+      } else if (action === 'pull' || action === 'push') {
+        if (!repositoryActionsDisabled && !repo.branch.detached) setRemoteDialog(action);
+      } else if (action === 'fetch') {
+        if (!repositoryActionsDisabled) settleAction(onAction({ kind: 'fetch' }));
+      } else if (action === 'editFile') {
+        if (displayedSelected && editingTarget?.path === displayedSelected.path) {
+          const runCurrentFileAction = runFileActionRef.current;
+          if (runCurrentFileAction)
+            settleAction(runCurrentFileAction([displayedSelected], 'editFile'));
+          return;
+        }
+        if (
+          displayedSelected &&
+          !busy &&
+          !unsavedDirty &&
+          displayedSelected.area !== 'conflicted' &&
+          displayedSelected.status !== 'deleted' &&
+          displayedSelected.status !== 'binary' &&
+          !visibleDiff?.binary
+        ) {
+          const runCurrentFileAction = runFileActionRef.current;
+          if (runCurrentFileAction)
+            settleAction(runCurrentFileAction([displayedSelected], 'editFile'));
+        }
+      } else if (!busy && !editingTarget && shortcutImageToggleAvailable) {
+        setImagePreviewEnabledRef.current?.(shortcutImageKey, !shortcutImagePreviewPressed);
+      }
+    };
+    onShortcutHandlerChange(handler);
+    return () => onShortcutHandlerChange(undefined);
+  }, [
+    busy,
+    displayedSelected,
+    editingTarget,
+    onAction,
+    onShortcutHandlerChange,
+    repositoryActionsDisabled,
+    repo.branch.detached,
+    shortcutImageKey,
+    shortcutImagePreviewPressed,
+    shortcutImageToggleAvailable,
+    visibleDiff?.binary,
+    unsavedDirty,
+  ]);
 
   const saveFile = async (input: FileEditorSaveInput): Promise<FileDocument | undefined> => {
     if (editingTarget?.originalEntry.area === 'staged') {
@@ -1470,7 +1578,7 @@ export function DiffView({
         variant="quiet"
         className="diff-action-button"
         aria-label={t('terminalToggle')}
-        aria-keyshortcuts="Meta+J"
+        aria-keyshortcuts={shortcuts ? shortcutAriaKeyshortcuts(shortcuts.terminal) : 'Meta+J'}
         tooltip={t('terminalToggle')}
         disabled={!terminalPreferences}
         onClick={() => {
@@ -1487,6 +1595,7 @@ export function DiffView({
         aria-label={t('commit')}
         aria-haspopup="dialog"
         aria-expanded={commitDialogOpen}
+        aria-keyshortcuts={shortcuts ? shortcutAriaKeyshortcuts(shortcuts.commit) : undefined}
         tooltip={t('commit')}
         disabled={busy || unsavedDirty}
         onClick={() => setCommitDialogOpen(true)}
@@ -1500,6 +1609,7 @@ export function DiffView({
         aria-label={t('pull')}
         aria-haspopup="dialog"
         aria-expanded={remoteDialog === 'pull'}
+        aria-keyshortcuts={shortcuts ? shortcutAriaKeyshortcuts(shortcuts.pull) : undefined}
         tooltip={t('pull')}
         disabled={repositoryActionsDisabled || repo.branch.detached}
         aria-describedby={
@@ -1516,6 +1626,7 @@ export function DiffView({
         aria-label={t('push')}
         aria-haspopup="dialog"
         aria-expanded={remoteDialog === 'push'}
+        aria-keyshortcuts={shortcuts ? shortcutAriaKeyshortcuts(shortcuts.push) : undefined}
         tooltip={t('push')}
         disabled={repositoryActionsDisabled || repo.branch.detached}
         aria-describedby={
@@ -1530,6 +1641,7 @@ export function DiffView({
         variant="quiet"
         className="diff-action-button"
         aria-label={t('fetch')}
+        aria-keyshortcuts={shortcuts ? shortcutAriaKeyshortcuts(shortcuts.fetch) : undefined}
         tooltip={t('fetch')}
         disabled={repositoryActionsDisabled}
         aria-describedby={
@@ -1649,12 +1761,18 @@ export function DiffView({
           {imagePreview ? (
             <ImagePreviewToggle
               pressed={imagePreview.pressed}
+              {...(shortcuts?.imagePreview
+                ? { shortcut: shortcutAriaKeyshortcuts(shortcuts.imagePreview) }
+                : {})}
               disabled={imagePreview.disabled}
               onPressedChange={imagePreview.onPressedChange}
             />
           ) : null}
           <FileViewModeToggle
             mode="display"
+            {...(shortcuts?.editFile
+              ? { shortcut: shortcutAriaKeyshortcuts(shortcuts.editFile) }
+              : {})}
             editDisabled={busy || unsavedDirty || fileActionInvalid}
             onDisplay={() => undefined}
             onEdit={() =>
@@ -1816,6 +1934,9 @@ export function DiffView({
                 lineWrapping={editorLineWrapping}
                 wrapColumn={editorWrapColumn}
                 initialScrollLine={editingTarget.initialScrollLine}
+                {...(shortcuts?.editFile
+                  ? { shortcut: shortcutAriaKeyshortcuts(shortcuts.editFile) }
+                  : {})}
                 displayRequestRef={fileDisplayRequestRef}
                 leadingHeaderActions={
                   visibleImagePreviewShown ? (
@@ -2142,7 +2263,7 @@ export function DiffView({
                               cacheKey: visibleDiff.diffId,
                             }
                       }
-                      selectable={lineSelectionEnabled}
+                      selectable
                       {...(hunkAction ? { hunkAction } : {})}
                       diffStyle={diffStyle}
                       lineWrapping={editorLineWrapping}

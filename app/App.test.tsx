@@ -2607,10 +2607,118 @@ describe('App repository attach', () => {
     await user.click(addRepositorySubmitButton());
     await screen.findByRole('button', { name: /Current repository stella/u });
 
-    fireEvent.keyDown(window, { key: 'o', metaKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: 'r', metaKey: true });
     const dialog = screen.getByRole('dialog', { name: 'Switch Repository' });
     expect(dialog).toBeVisible();
     expect(dialog).not.toHaveTextContent(/[⌘⇧]/u);
+  });
+
+  it('selects the current History search query with Command-F', async () => {
+    const user = userEvent.setup();
+    const repo = repoSnapshot();
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({
+        repos: [repo],
+        selectedRepoId: repo.repoId,
+        activities: [],
+      })),
+      query: vi.fn<WorkspaceAdapter['query']>(async (request) =>
+        request.kind === 'snapshot'
+          ? { kind: 'snapshot' as const, snapshot: repo }
+          : { kind: 'activity' as const, entries: [] },
+      ),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(<App adapter={adapter} />);
+
+    await user.click(screen.getByRole('button', { name: 'Add Repository' }));
+    await enterRepositoryPath(user, repo.path);
+    await user.click(addRepositorySubmitButton());
+    await user.click(await screen.findByRole('button', { name: 'History' }));
+    const search = await screen.findByRole('searchbox', { name: 'Search history' });
+    if (!(search instanceof HTMLInputElement))
+      throw new Error('History search input was not rendered.');
+    fireEvent.change(search, { target: { value: 'feature' } });
+
+    fireEvent.keyDown(window, { key: 'f', metaKey: true });
+
+    expect(search).toHaveFocus();
+    expect(search.selectionStart).toBe(0);
+    expect(search.selectionEnd).toBe(search.value.length);
+  });
+
+  it('suppresses repeated Command-R without opening the repository switcher', async () => {
+    const user = userEvent.setup();
+    const repo = repoSnapshot();
+    settingsMenuMock.handler = undefined;
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({
+        repos: [repo],
+        selectedRepoId: repo.repoId,
+        activities: [],
+      })),
+      query: vi.fn<WorkspaceAdapter['query']>(async (request) =>
+        request.kind === 'snapshot'
+          ? { kind: 'snapshot' as const, snapshot: repo }
+          : { kind: 'activity' as const, entries: [] },
+      ),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(<App adapter={adapter} />);
+    await waitFor(() => expect(settingsMenuMock.handler).toBeDefined());
+
+    await user.click(screen.getByRole('button', { name: 'Add Repository' }));
+    await enterRepositoryPath(user, repo.path);
+    await user.click(addRepositorySubmitButton());
+    await screen.findByRole('button', { name: /Current repository stella/u });
+    const diff = screen.getByRole('button', { name: 'Diff' });
+    expectOnlyCurrentDestination(diff);
+
+    const modal = document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.append(modal);
+    const event = new KeyboardEvent('keydown', {
+      key: 'r',
+      metaKey: true,
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(window, event);
+    act(() => settingsMenuMock.handler?.());
+    modal.remove();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('dialog', { name: 'Switch Repository' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Settings' })).not.toBeInTheDocument();
+    expectOnlyCurrentDestination(diff);
+
+    const normalEvent = new KeyboardEvent('keydown', {
+      key: 'r',
+      metaKey: true,
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(window, normalEvent);
+
+    expect(normalEvent.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('dialog', { name: 'Switch Repository' })).not.toBeInTheDocument();
+    expectOnlyCurrentDestination(diff);
   });
 
   it('opens the Diff terminal with Command-J without adding it to the header', async () => {
@@ -2672,6 +2780,90 @@ describe('App repository attach', () => {
 
     fireEvent.keyDown(window, { key: 'j', metaKey: true });
     expect(await screen.findByRole('button', { name: 'Maximize terminal' })).toBeVisible();
+  });
+
+  it('gives Command arrows precedence over file action menu navigation', async () => {
+    const user = userEvent.setup();
+    const repo = repoSnapshot({
+      changes: [{ path: 'src/app.ts', area: 'unstaged', status: 'modified' }],
+    });
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({
+        repos: [repo],
+        selectedRepoId: repo.repoId,
+        activities: [],
+      })),
+      query: vi.fn<WorkspaceAdapter['query']>(async (request) => {
+        if (request.kind === 'diff')
+          return {
+            kind: 'diff' as const,
+            diff: {
+              diffId: 'shortcut-diff',
+              repoId: repo.repoId,
+              path: request.path,
+              area: request.area,
+              generation: repo.generation,
+              patch: `diff --git a/${request.path} b/${request.path}\n`,
+            },
+          };
+        if (request.kind === 'snapshot') return { kind: 'snapshot' as const, snapshot: repo };
+        if (request.kind === 'branches') {
+          return {
+            kind: 'branches' as const,
+            branches: [
+              {
+                fullName: 'refs/remotes/origin/main',
+                shortName: 'origin/main',
+                oid: 'remote-main',
+                current: false,
+                remote: true,
+              },
+            ],
+          };
+        }
+        if (request.kind === 'remotes') {
+          return {
+            kind: 'remotes' as const,
+            remotes: [{ name: 'origin', fetchUrls: ['example'], pushUrls: ['example'] }],
+            generation: repo.generation,
+          };
+        }
+        return { kind: 'activity' as const, entries: [] };
+      }),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(<App adapter={adapter} />);
+
+    await user.click(screen.getByRole('button', { name: 'Add Repository' }));
+    await enterRepositoryPath(user, repo.path);
+    await user.click(addRepositorySubmitButton());
+    const trigger = await screen.findByRole('button', { name: 'More actions for src/app.ts' });
+    await user.click(trigger);
+    const menu = screen.getByRole('menu', { name: 'src/app.ts actions' });
+    expect(menu).toBeVisible();
+    const firstMenuItem = within(menu).getByRole('menuitem', { name: 'Edit File' });
+    const lastMenuItem = within(menu).getByRole('menuitem', { name: 'Delete File' });
+    const focusLastMenuItem = vi.spyOn(lastMenuItem, 'focus');
+
+    fireEvent.keyDown(firstMenuItem, { key: 'ArrowUp', metaKey: true });
+
+    const pushDialog = await screen.findByRole('dialog', { name: 'Push' });
+    expect(focusLastMenuItem).not.toHaveBeenCalled();
+    await user.click(within(pushDialog).getByRole('button', { name: 'Cancel' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu', { name: 'src/app.ts actions' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(trigger, { key: 'ArrowDown', metaKey: true });
+
+    await screen.findByRole('dialog', { name: 'Pull' });
+    expect(screen.queryByRole('menu', { name: 'src/app.ts actions' })).not.toBeInTheDocument();
   });
 
   it('does not handle Command-J while the settings reset confirmation is open', async () => {

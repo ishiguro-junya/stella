@@ -1,14 +1,15 @@
-/* oxlint-disable jsx-a11y/no-noninteractive-tabindex -- 省略され得るパスをキーボード操作でも確認できるようにする。 */
+/* oxlint-disable jsx-a11y/no-noninteractive-tabindex, jsx-a11y/prefer-tag-over-role -- 設定カテゴリと共通Dialogは既存のARIA契約でキーボード操作とフォーカス復帰を提供する。 */
 import {
   Code2,
   FileDiff,
   GitBranch,
+  Keyboard,
   Palette,
   Settings as SettingsIcon,
   ShieldCheck,
   SquareTerminal,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { Button } from '../../ui/Button';
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from '../../ui/Dialog';
@@ -19,6 +20,7 @@ import type { ToolchainMode, ToolchainStatus } from '../../adapters/toolchainAda
 import { isAbsoluteLocalPath } from '../../domain/repositoryLocation';
 import type { DiffStyle } from '../../domain/workspace';
 import { useI18n, type Language } from '../../i18n/i18n';
+import type { MessageKey } from '../../i18n/messages';
 import {
   EDITOR_WRAP_COLUMN_MAX,
   EDITOR_WRAP_COLUMN_MIN,
@@ -41,6 +43,36 @@ import {
 } from '../../theme/typography';
 import { SelectControl } from '../../ui/SelectControl';
 import { Tooltip } from '../../ui/Tooltip';
+import {
+  DEFAULT_SHORTCUTS,
+  SHORTCUT_ACTIONS,
+  duplicateShortcutAction,
+  isReservedShortcut,
+  shortcutFromKeyboardEvent,
+  shortcutLabel,
+  type ShortcutAction,
+  type ShortcutMap,
+} from './shortcuts';
+
+const NOOP_SHORTCUTS_CHANGE = (): void => undefined;
+
+const SHORTCUT_MESSAGE_KEYS: Record<ShortcutAction, MessageKey> = {
+  diff: 'shortcutDiff',
+  history: 'shortcutHistory',
+  activity: 'shortcutActivity',
+  repositories: 'shortcutRepositories',
+  settings: 'shortcutSettings',
+  repositorySwitcher: 'shortcutRepositorySwitcher',
+  branchSwitcher: 'shortcutBranchSwitcher',
+  terminal: 'shortcutTerminal',
+  historySearch: 'shortcutHistorySearch',
+  commit: 'shortcutCommit',
+  pull: 'shortcutPull',
+  push: 'shortcutPush',
+  fetch: 'shortcutFetch',
+  editFile: 'shortcutEditFile',
+  imagePreview: 'shortcutImagePreview',
+};
 
 export interface SettingsViewProps {
   appearance: Appearance;
@@ -59,6 +91,7 @@ export interface SettingsViewProps {
   stickyFileHeaders: boolean;
   editorLineWrapping: boolean;
   editorWrapColumn: number;
+  shortcuts?: ShortcutMap;
   terminal: TerminalPreferences;
   toolchainStatus?: ToolchainStatus;
   toolchainBusy?: boolean;
@@ -79,6 +112,7 @@ export interface SettingsViewProps {
   onStickyFileHeadersChange: (sticky: boolean) => void;
   onEditorLineWrappingChange: (enabled: boolean) => void;
   onEditorWrapColumnChange: (column: number) => void;
+  onShortcutsChange?: (shortcuts: ShortcutMap) => void;
   onTerminalChange: (terminal: TerminalPreferences) => void;
   onResetPaneWidths: () => void;
   onIgnorePatternsChange: (patterns: string) => void;
@@ -88,6 +122,7 @@ export interface SettingsViewProps {
 
 type SettingsCategory =
   | 'general'
+  | 'shortcuts'
   | 'permissions'
   | 'appearance'
   | 'diff'
@@ -132,6 +167,7 @@ export function SettingsView({
   stickyFileHeaders,
   editorLineWrapping,
   editorWrapColumn,
+  shortcuts = DEFAULT_SHORTCUTS,
   terminal,
   toolchainStatus,
   toolchainBusy = false,
@@ -152,6 +188,7 @@ export function SettingsView({
   onStickyFileHeadersChange,
   onEditorLineWrappingChange,
   onEditorWrapColumnChange,
+  onShortcutsChange = NOOP_SHORTCUTS_CHANGE,
   onTerminalChange,
   onResetPaneWidths,
   onIgnorePatternsChange,
@@ -179,6 +216,7 @@ export function SettingsView({
     { id: 'editor', label: t('settingsCategoryEditor'), Icon: Code2 },
     { id: 'terminal', label: t('settingsCategoryTerminal'), Icon: SquareTerminal },
     { id: 'git', label: t('settingsCategoryGit'), Icon: GitBranch },
+    { id: 'shortcuts', label: t('settingsCategoryShortcuts'), Icon: Keyboard },
   ] as const;
   const toolchainModeLabel = (mode: ToolchainMode): string =>
     t(mode === 'bundled' ? 'toolchainBundled' : 'toolchainSystem');
@@ -278,9 +316,12 @@ export function SettingsView({
                     setCategory(id);
                   }}
                   onKeyDown={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.altKey) return;
                     if (event.key === 'ArrowDown')
                       moveCategory(event, Math.min(index + 1, categories.length - 1));
                     else if (event.key === 'ArrowUp') moveCategory(event, Math.max(index - 1, 0));
+                    else if (event.key === 'Home') moveCategory(event, 0);
+                    else if (event.key === 'End') moveCategory(event, categories.length - 1);
                   }}
                 >
                   <Icon aria-hidden="true" focusable="false" />
@@ -1065,6 +1106,18 @@ export function SettingsView({
               </section>
             </div>
           </section>
+
+          <section
+            id="settings-category-shortcuts"
+            className="settings-category-panel"
+            aria-labelledby="settings-category-shortcuts-title"
+            hidden={category !== 'shortcuts'}
+          >
+            <h2 id="settings-category-shortcuts-title" className="settings-category-heading">
+              {t('shortcutsTitle')}
+            </h2>
+            <ShortcutSettings shortcuts={shortcuts} onChange={onShortcutsChange} />
+          </section>
         </div>
       </div>
       {resetDialogOpen ? (
@@ -1110,5 +1163,210 @@ export function SettingsView({
         </Dialog>
       ) : null}
     </main>
+  );
+}
+
+function ShortcutSettings({
+  shortcuts,
+  onChange,
+}: {
+  shortcuts: ShortcutMap;
+  onChange: (shortcuts: ShortcutMap) => void;
+}) {
+  const { language, t } = useI18n();
+  const [recording, setRecording] = useState<ShortcutAction>();
+  const [candidate, setCandidate] = useState<ShortcutMap[ShortcutAction]>();
+  const [error, setError] = useState<string>();
+  const label = (action: ShortcutAction): string => t(SHORTCUT_MESSAGE_KEYS[action]);
+  const spokenShortcut = (shortcut: ShortcutMap[ShortcutAction]): string => {
+    const key =
+      shortcut.key === 'ArrowUp'
+        ? t('shortcutKeyArrowUp')
+        : shortcut.key === 'ArrowDown'
+          ? t('shortcutKeyArrowDown')
+          : shortcut.key === 'ArrowLeft'
+            ? t('shortcutKeyArrowLeft')
+            : shortcut.key === 'ArrowRight'
+              ? t('shortcutKeyArrowRight')
+              : shortcut.key === 'Space'
+                ? t('shortcutKeySpace')
+                : shortcut.key;
+    return [
+      shortcut.meta ? t('shortcutModifierCommand') : undefined,
+      shortcut.ctrl ? t('shortcutModifierControl') : undefined,
+      shortcut.alt ? t('shortcutModifierOption') : undefined,
+      shortcut.shift ? t('shortcutModifierShift') : undefined,
+      key,
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(language === 'ja' ? '、' : ' + ');
+  };
+  const closeRecording = (): void => {
+    setRecording(undefined);
+    setCandidate(undefined);
+    setError(undefined);
+  };
+  const saveRecording = (): void => {
+    if (!recording || !candidate || error) return;
+    onChange({ ...shortcuts, [recording]: candidate });
+    closeRecording();
+  };
+  useLayoutEffect(() => {
+    if (!recording) return undefined;
+
+    const recordShortcut = (event: globalThis.KeyboardEvent): void => {
+      if (event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        (event.key === 'Tab' || event.key === 'Enter' || event.key === ' ' || event.key === 'Space')
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (event.key === 'Escape') {
+        closeRecording();
+        return;
+      }
+      const nextCandidate = shortcutFromKeyboardEvent(event);
+      if (!nextCandidate) return;
+      setCandidate(nextCandidate);
+      if (isReservedShortcut(nextCandidate)) {
+        setError(t('shortcutReserved'));
+        return;
+      }
+      const existing = duplicateShortcutAction(shortcuts, recording, nextCandidate);
+      if (existing) {
+        setError(t('shortcutDuplicate', { action: t(SHORTCUT_MESSAGE_KEYS[existing]) }));
+        return;
+      }
+      setError(undefined);
+    };
+
+    document.addEventListener('keydown', recordShortcut, true);
+    return () => {
+      document.removeEventListener('keydown', recordShortcut, true);
+    };
+  }, [onChange, recording, shortcuts, t]);
+
+  return (
+    <div className="settings-panel">
+      <p className="settings-panel-description">{t('shortcutsDescription')}</p>
+      {SHORTCUT_ACTIONS.map((action) => (
+        <section className="settings-row" key={action} aria-labelledby={`shortcut-${action}-title`}>
+          <div className="settings-row-copy">
+            <h3 id={`shortcut-${action}-title`}>{label(action)}</h3>
+          </div>
+          <Button
+            type="button"
+            className="shortcut-binding-button"
+            aria-label={t('shortcutChangeAccessible', {
+              action: label(action),
+              shortcut: spokenShortcut(shortcuts[action]),
+            })}
+            aria-haspopup="dialog"
+            aria-expanded={recording === action}
+            onClick={() => {
+              setError(undefined);
+              setRecording(action);
+            }}
+          >
+            {shortcutLabel(shortcuts[action])}
+          </Button>
+        </section>
+      ))}
+      <Button
+        type="button"
+        onClick={() => {
+          onChange(DEFAULT_SHORTCUTS);
+          closeRecording();
+        }}
+      >
+        {t('shortcutReset')}
+      </Button>
+      {recording ? (
+        <Dialog
+          labelledBy="shortcut-recording-dialog-title"
+          describedBy="shortcut-recording-dialog-description"
+          role="dialog"
+          onDismiss={closeRecording}
+        >
+          <DialogHeader
+            titleId="shortcut-recording-dialog-title"
+            title={t('shortcutDialogTitle', { action: label(recording) })}
+            descriptionId="shortcut-recording-dialog-description"
+            description={t('shortcutDialogDescription')}
+          />
+          <DialogBody className="shortcut-recording-dialog-body">
+            <div className="shortcut-recording-field shortcut-current-value">
+              <span id="shortcut-recording-current-label">{t('shortcutCurrent')}</span>
+              <kbd
+                id="shortcut-recording-current"
+                className="shortcut-recording-control"
+                aria-labelledby="shortcut-recording-current-label shortcut-recording-current-spoken"
+              >
+                <span aria-hidden="true">{shortcutLabel(shortcuts[recording])}</span>
+              </kbd>
+              <span id="shortcut-recording-current-spoken" className="sr-only">
+                {spokenShortcut(shortcuts[recording])}
+              </span>
+            </div>
+            <label
+              className="shortcut-recording-field shortcut-candidate-field"
+              htmlFor="shortcut-recording-candidate"
+            >
+              <span>{t('shortcutNew')}</span>
+              <Input
+                id="shortcut-recording-candidate"
+                className="shortcut-recording-control"
+                readOnly
+                data-dialog-initial-focus
+                value={candidate ? shortcutLabel(candidate) : ''}
+                placeholder={t('shortcutNewPlaceholder')}
+                aria-invalid={Boolean(error)}
+                aria-describedby={`shortcut-recording-instructions${
+                  error ? ' shortcut-recording-error' : ''
+                }`}
+              />
+            </label>
+            {error ? (
+              <p id="shortcut-recording-error" className="field-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+            <p className="shortcut-recording-description" id="shortcut-recording-instructions">
+              {t('shortcutRecordingDescription')}
+            </p>
+            <output className="sr-only" aria-live="polite" aria-atomic="true">
+              {candidate
+                ? t('shortcutCandidateUpdated', {
+                    action: label(recording),
+                    shortcut: spokenShortcut(candidate),
+                  })
+                : t('shortcutRecordingAccessible', { action: label(recording) })}
+            </output>
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" onClick={closeRecording}>
+              {t('cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={!candidate || Boolean(error)}
+              onClick={saveRecording}
+            >
+              {t('save')}
+            </Button>
+          </DialogFooter>
+        </Dialog>
+      ) : null}
+    </div>
   );
 }

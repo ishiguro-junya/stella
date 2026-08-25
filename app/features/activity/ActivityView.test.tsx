@@ -224,6 +224,10 @@ describe('ActivityView', () => {
     await user.keyboard('{ArrowUp}');
     expect(fetchRow).toHaveFocus();
     expect(fetchRow).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{End}');
+    expect(commitRow).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(fetchRow).toHaveFocus();
     expect(screen.getAllByText('Running').length).toBeGreaterThan(0);
     expect(screen.getAllByText('In progress').length).toBeGreaterThan(0);
     expect(await screen.findByTestId('commit-activity-chart')).toHaveTextContent('30');

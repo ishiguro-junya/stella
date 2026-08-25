@@ -14,6 +14,11 @@ import {
   type FontSize,
   type UiFont,
 } from '../theme/typography';
+import {
+  DEFAULT_SHORTCUTS,
+  normalizeShortcuts,
+  type ShortcutMap,
+} from '../features/settings/shortcuts';
 
 const STORAGE_KEY = 'stella.preferences.v1';
 const STORAGE_VERSION = 1;
@@ -81,6 +86,7 @@ export interface StellaPreferences {
   stickyFileHeaders: boolean;
   editorLineWrapping: boolean;
   editorWrapColumn: number;
+  shortcuts: ShortcutMap;
   repositoryBasePath?: string;
   lastSelectedRepoPath?: string;
   registeredRepoPaths: string[];
@@ -108,6 +114,7 @@ export const DEFAULT_PREFERENCES: StellaPreferences = {
   stickyFileHeaders: false,
   editorLineWrapping: false,
   editorWrapColumn: DEFAULT_EDITOR_WRAP_COLUMN,
+  shortcuts: DEFAULT_SHORTCUTS,
   registeredRepoPaths: [],
   repositoryNames: {},
   repositoryHealthIssues: {},
@@ -397,6 +404,7 @@ export function readPreferences(): StellaPreferences {
           ? value.editorLineWrapping
           : DEFAULT_PREFERENCES.editorLineWrapping,
       editorWrapColumn: normalizeEditorWrapColumn(value.editorWrapColumn),
+      shortcuts: normalizeShortcuts(value.shortcuts),
       ...(typeof value.repositoryBasePath === 'string' && value.repositoryBasePath.startsWith('/')
         ? { repositoryBasePath: value.repositoryBasePath }
         : {}),

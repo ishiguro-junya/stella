@@ -119,7 +119,7 @@ describe('DiffFileList staging controls', () => {
     expect(groups).not.toHaveClass('is-keyboard-navigating');
   });
 
-  it('moves file selection with the up and down arrow keys within each group', async () => {
+  it('moves file selection across visible groups with the up and down arrow keys', async () => {
     const user = userEvent.setup();
     const { onSelect } = renderList({
       entries: [
@@ -143,10 +143,9 @@ describe('DiffFileList staging controls', () => {
     expect(onSelect).toHaveBeenLastCalledWith('staged:src/staged-two.ts');
     expect(stagedTwo).toHaveFocus();
 
-    const selectionCountAtStagedBoundary = onSelect.mock.calls.length;
     await user.keyboard('{ArrowDown}');
-    expect(onSelect).toHaveBeenCalledTimes(selectionCountAtStagedBoundary);
-    expect(stagedTwo).toHaveFocus();
+    expect(onSelect).toHaveBeenLastCalledWith('unstaged:src/unstaged-one.ts');
+    expect(unstagedOne).toHaveFocus();
 
     await user.click(unstagedTwo);
     expect(unstagedTwo).toHaveFocus();
@@ -154,10 +153,43 @@ describe('DiffFileList staging controls', () => {
     expect(onSelect).toHaveBeenLastCalledWith('unstaged:src/unstaged-one.ts');
     expect(unstagedOne).toHaveFocus();
 
-    const selectionCountAtUnstagedBoundary = onSelect.mock.calls.length;
     await user.keyboard('{ArrowUp}');
-    expect(onSelect).toHaveBeenCalledTimes(selectionCountAtUnstagedBoundary);
-    expect(unstagedOne).toHaveFocus();
+    expect(onSelect).toHaveBeenLastCalledWith('staged:src/staged-two.ts');
+    expect(stagedTwo).toHaveFocus();
+  });
+
+  it('moves to group boundaries and extends the file selection range with Shift', async () => {
+    const user = userEvent.setup();
+    const { onSelect, onSelectedKeysChange } = renderList({
+      entries: [
+        { path: 'src/one.ts', area: 'unstaged', status: 'modified' },
+        { path: 'src/two.ts', area: 'unstaged', status: 'modified' },
+        { path: 'src/three.ts', area: 'unstaged', status: 'modified' },
+      ],
+      selectedKey: 'unstaged:src/two.ts',
+    });
+    const one = changeRow(/Modified src\/one\.ts/u);
+    const two = changeRow(/Modified src\/two\.ts/u);
+    const three = changeRow(/Modified src\/three\.ts/u);
+
+    await waitFor(() => expect(two).toHaveFocus());
+    await user.keyboard('{Home}');
+    expect(onSelect).toHaveBeenLastCalledWith('unstaged:src/one.ts');
+    expect(one).toHaveFocus();
+
+    await user.keyboard('{End}');
+    expect(onSelect).toHaveBeenLastCalledWith('unstaged:src/three.ts');
+    expect(three).toHaveFocus();
+
+    await user.keyboard('{Shift>}{Home}{/Shift}');
+    expect(onSelectedKeysChange).toHaveBeenLastCalledWith([
+      'unstaged:src/one.ts',
+      'unstaged:src/two.ts',
+      'unstaged:src/three.ts',
+    ]);
+    expect(one).toHaveAttribute('aria-pressed', 'true');
+    expect(two).toHaveAttribute('aria-pressed', 'true');
+    expect(three).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('includes each Git status in the file row accessible name', () => {
@@ -322,6 +354,32 @@ describe('DiffFileList staging controls', () => {
 
     await user.click(screen.getByRole('button', { name: 'Expand Staged' }));
     expect(screen.getByRole('checkbox', { name: 'Unstage src/app.ts' })).toBeVisible();
+  });
+
+  it('does not include collapsed groups in Shift selection or Command-A', async () => {
+    const user = userEvent.setup();
+    const { onSelectedKeysChange } = renderList({
+      entries: [
+        { path: 'src/staged.ts', area: 'staged', status: 'modified' },
+        { path: 'src/one.ts', area: 'unstaged', status: 'modified' },
+        { path: 'src/two.ts', area: 'unstaged', status: 'modified' },
+      ],
+      selectedKey: 'unstaged:src/one.ts',
+    });
+    await user.click(screen.getByRole('button', { name: 'Collapse Staged' }));
+    const one = changeRow(/Modified src\/one\.ts/u);
+    const two = changeRow(/Modified src\/two\.ts/u);
+    await user.click(one);
+    fireEvent.click(two, { shiftKey: true });
+    expect(onSelectedKeysChange).toHaveBeenLastCalledWith([
+      'unstaged:src/one.ts',
+      'unstaged:src/two.ts',
+    ]);
+    await user.keyboard('{Meta>}a{/Meta}');
+    expect(onSelectedKeysChange).toHaveBeenLastCalledWith([
+      'unstaged:src/one.ts',
+      'unstaged:src/two.ts',
+    ]);
   });
 
   it('uses checked state for Staged and routes each checkbox without changing the Diff selection', async () => {

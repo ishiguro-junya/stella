@@ -11,6 +11,7 @@ export interface FileViewModeToggleProps {
   editDisabled?: boolean | undefined;
   onDisplay: () => void;
   onEdit: () => void;
+  shortcut?: string;
 }
 
 export function FileViewModeToggle({
@@ -19,6 +20,7 @@ export function FileViewModeToggle({
   editDisabled = false,
   onDisplay,
   onEdit,
+  shortcut,
 }: FileViewModeToggleProps) {
   const { t } = useI18n();
   const editing = mode === 'edit';
@@ -27,6 +29,7 @@ export function FileViewModeToggle({
     <ToggleButton
       className="file-view-mode-toggle"
       aria-label={t('fileEditToggle')}
+      aria-keyshortcuts={shortcut}
       tooltip={t('fileEditToggle')}
       pressed={editing}
       offIcon={FileDiff}

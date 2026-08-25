@@ -75,6 +75,7 @@ import {
   type RowActionMenuPoint,
 } from '../../ui/RowActionMenu';
 import type { LocalizedMessage } from '../../i18n/i18n';
+import { shortcutAriaKeyshortcuts, type ShortcutBinding } from '../settings/shortcuts';
 
 export interface HistoryViewProps {
   repo: RepoSnapshot;
@@ -90,6 +91,7 @@ export interface HistoryViewProps {
   stickyFileHeaders?: boolean | undefined;
   paneWidths: { left: number; right?: number };
   onPaneWidthsChange: (widths: { left: number; right?: number }) => void;
+  historySearchShortcut?: ShortcutBinding;
 }
 
 const GRAPH_CORNER_HEIGHT = 8;
@@ -934,12 +936,14 @@ interface HistoryCommitItemProps {
   contextPoint?: RowActionMenuPoint | undefined;
   rowRefs: RefObject<Map<string, HTMLButtonElement>>;
   onSelect: (oid: string) => void;
-  onMove: (index: number, offset: -1 | 1) => void;
+  onMove: (index: number, offset: -1 | 1 | 'first' | 'last') => void;
   onDoubleClick: (event: ReactMouseEvent<HTMLButtonElement>, commit: CommitSummary) => void;
   onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>, commit: CommitSummary) => void;
   onMenuOpenChange: (commit: CommitSummary, open: boolean) => void;
   onMenuTrigger: (commit: CommitSummary) => void;
   onMenuAction: (kind: HistoryActionKind, target: HistoryActionTarget) => void;
+  currentBranch: string | null;
+  onCheckoutBranch: (branch: string) => void;
 }
 
 const HistoryCommitItem = memo(function HistoryCommitItem({
@@ -959,6 +963,8 @@ const HistoryCommitItem = memo(function HistoryCommitItem({
   onMenuOpenChange,
   onMenuTrigger,
   onMenuAction,
+  currentBranch,
+  onCheckoutBranch,
 }: HistoryCommitItemProps) {
   const { t, formatDate } = useI18n();
   const target = actionTargetFor(commit);
@@ -978,9 +984,13 @@ const HistoryCommitItem = memo(function HistoryCommitItem({
           onSelect(commit.oid);
         }}
         onKeyDown={(event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
           if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
             event.preventDefault();
             onMove(index, event.key === 'ArrowUp' ? -1 : 1);
+          } else if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            onMove(index, event.key === 'Home' ? 'first' : 'last');
           }
         }}
         onDoubleClick={(event) => onDoubleClick(event, commit)}
@@ -1019,6 +1029,10 @@ const HistoryCommitItem = memo(function HistoryCommitItem({
         onOpenChange={(open) => onMenuOpenChange(commit, open)}
         onTriggerOpen={() => onMenuTrigger(commit)}
         onAction={(kind) => onMenuAction(kind, target)}
+        checkoutBranches={localBranchNames(commit.refs).filter(
+          (branch) => branch !== currentBranch,
+        )}
+        onCheckoutBranch={onCheckoutBranch}
       />
     </li>
   );
@@ -1038,6 +1052,7 @@ export function HistoryView({
   stickyFileHeaders = false,
   paneWidths,
   onPaneWidthsChange,
+  historySearchShortcut,
 }: HistoryViewProps) {
   const { t, message, formatDate } = useI18n();
   const [selectedOid, setSelectedOid] = useState(repo.selectedCommitOid ?? repo.history[0]?.oid);
@@ -1110,9 +1125,14 @@ export function HistoryView({
     [details],
   );
   const moveCommitSelection = useCallback(
-    (index: number, offset: -1 | 1): void => {
+    (index: number, offset: -1 | 1 | 'first' | 'last'): void => {
       historyListRef.current?.classList.add('is-keyboard-navigating');
-      const nextIndex = Math.min(Math.max(index + offset, 0), visibleHistory.length - 1);
+      const nextIndex =
+        offset === 'first'
+          ? 0
+          : offset === 'last'
+            ? visibleHistory.length - 1
+            : Math.min(Math.max(index + offset, 0), visibleHistory.length - 1);
       const next = visibleHistory[nextIndex];
       if (!next || nextIndex === index) return;
       selectedOidRef.current = next.oid;
@@ -1252,26 +1272,6 @@ export function HistoryView({
     }, 350);
     return () => window.clearTimeout(timeout);
   }, [activeHistorySearch, historySearch, historySearchComposing]);
-
-  useEffect(() => {
-    const focusHistorySearch = (event: KeyboardEvent): void => {
-      if (
-        event.key.toLowerCase() !== 'f' ||
-        !event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.shiftKey ||
-        document.querySelector('[role="dialog"][aria-modal="true"]')
-      ) {
-        return;
-      }
-      event.preventDefault();
-      historySearchRef.current?.focus();
-      historySearchRef.current?.select();
-    };
-    window.addEventListener('keydown', focusHistorySearch);
-    return () => window.removeEventListener('keydown', focusHistorySearch);
-  }, []);
 
   useEffect(() => {
     historyRequestIdRef.current += 1;
@@ -1619,7 +1619,9 @@ export function HistoryView({
         type="search"
         value={historySearch}
         aria-label={t('searchHistory')}
-        aria-keyshortcuts="Meta+F"
+        aria-keyshortcuts={shortcutAriaKeyshortcuts(
+          historySearchShortcut === undefined ? { key: 'F', meta: true } : historySearchShortcut,
+        )}
         placeholder={t('searchHistory')}
         onChange={(event) => {
           historySearchValueRef.current = event.currentTarget.value;
@@ -1690,6 +1692,10 @@ export function HistoryView({
               onMenuOpenChange={setListMenuOpen}
               onMenuTrigger={selectCommitForActions}
               onMenuAction={openActionDialog}
+              currentBranch={repo.branch.name}
+              onCheckoutBranch={(branch) =>
+                settleAction(onAction({ kind: 'checkoutBranch', name: branch }))
+              }
             />
           ))}
           {activeHistorySearch && !searchingHistory && visibleHistory.length === 0 ? (
@@ -1749,6 +1755,12 @@ export function HistoryView({
                       setOpenMenu({ oid: details.oid, source: 'detail' });
                     }}
                     onAction={(kind) => openActionDialog(kind, actionTargetFor(details))}
+                    checkoutBranches={localBranchNames(details.refs).filter(
+                      (branch) => branch !== repo.branch.name,
+                    )}
+                    onCheckoutBranch={(branch) =>
+                      settleAction(onAction({ kind: 'checkoutBranch', name: branch }))
+                    }
                   />
                 </div>
               </div>

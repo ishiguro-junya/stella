@@ -676,6 +676,29 @@ describe('TerminalPanel', () => {
     expect(second).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('does not consume modified arrow shortcuts from a terminal tab', () => {
+    mocks.isTauri.mockReturnValue(false);
+    render(
+      <Harness terminalId="keyboard-first" terminalIds={['keyboard-first', 'keyboard-second']} />,
+    );
+
+    const first = screen.getByRole('tab', { name: 'zsh, 1 of 2' });
+    const receivedByApp = vi.fn<(event: KeyboardEvent) => void>();
+    window.addEventListener('keydown', receivedByApp);
+    const event = new KeyboardEvent('keydown', {
+      key: 'ArrowRight',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    first.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(receivedByApp).toHaveBeenCalledOnce();
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    window.removeEventListener('keydown', receivedByApp);
+  });
+
   it('shows the shell name without a generated terminal number', async () => {
     mocks.isTauri.mockReturnValue(false);
     render(<Harness terminalId="label" />);

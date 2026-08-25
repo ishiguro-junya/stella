@@ -482,6 +482,7 @@ export function ConflictSurface({
     event: ReactKeyboardEvent<HTMLButtonElement>,
     side: ComparisonSide,
   ): void => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     let next: ComparisonSide | undefined;
     if (event.key === 'ArrowLeft') next = side === 'current' ? 'incoming' : 'current';
     else if (event.key === 'ArrowRight') next = side === 'current' ? 'incoming' : 'current';

@@ -255,11 +255,16 @@ function OperationsPanel({
   const moveSelection = (
     event: ReactKeyboardEvent<HTMLTableRowElement>,
     index: number,
-    offset: -1 | 1,
+    offset: -1 | 1 | 'first' | 'last',
   ): void => {
     event.preventDefault();
     event.currentTarget.closest('.activity-list')?.classList.add('is-keyboard-navigating');
-    const nextIndex = Math.min(Math.max(index + offset, 0), activities.length - 1);
+    const nextIndex =
+      offset === 'first'
+        ? 0
+        : offset === 'last'
+          ? activities.length - 1
+          : Math.min(Math.max(index + offset, 0), activities.length - 1);
     const next = activities[nextIndex];
     if (!next || nextIndex === index) return;
     onSelect(next.id);
@@ -314,8 +319,11 @@ function OperationsPanel({
                         event.currentTarget.focus();
                       }}
                       onKeyDown={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.altKey) return;
                         if (event.key === 'ArrowUp') moveSelection(event, index, -1);
                         else if (event.key === 'ArrowDown') moveSelection(event, index, 1);
+                        else if (event.key === 'Home') moveSelection(event, index, 'first');
+                        else if (event.key === 'End') moveSelection(event, index, 'last');
                         else if (event.key === 'Enter' || event.key === ' ') {
                           event.preventDefault();
                           onSelect(entry.id);

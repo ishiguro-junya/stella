@@ -2563,6 +2563,55 @@ button.toggle-button[data-reverse-icons][aria-pressed='true'] .toggle-button-thu
   padding: 2px 7px;
   font-size: 0.6875rem;
 }
+
+.shortcut-current-value kbd {
+  display: inline-flex;
+  min-height: var(--control-height);
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 4px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 500;
+  opacity: 1;
+}
+
+.shortcut-recording-dialog-body {
+  display: grid;
+  gap: 12px;
+}
+
+.shortcut-recording-field {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.shortcut-recording-field > kbd.shortcut-recording-control,
+input.app-input.shortcut-recording-control {
+  width: min(10rem, 100%);
+  box-sizing: border-box;
+}
+
+.shortcut-recording-field > span {
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.shortcut-recording-description {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.shortcut-recording-dialog-body > .field-error {
+  margin: 0;
+}
 .button-row.end {
   justify-content: flex-end;
 }

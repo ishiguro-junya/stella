@@ -15,18 +15,21 @@ interface ImagePreviewToggleProps {
   pressed: boolean;
   disabled?: boolean | undefined;
   onPressedChange: (pressed: boolean) => void;
+  shortcut?: string;
 }
 
 export function ImagePreviewToggle({
   pressed,
   disabled = false,
   onPressedChange,
+  shortcut,
 }: ImagePreviewToggleProps) {
   const { t } = useI18n();
   return (
     <ToggleButton
       className="image-preview-toggle"
       aria-label={t('imagePreview')}
+      aria-keyshortcuts={shortcut}
       tooltip={t('imagePreviewToggle')}
       pressed={pressed}
       disabled={disabled}

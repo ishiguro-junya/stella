@@ -79,6 +79,11 @@ import type { UnsavedChangesHandle, UnsavedRelocationDraft } from './domain/unsa
 import { mergeActivityEntries } from './features/activity/activityPersistence';
 import { HistoryView } from './features/history/HistoryView';
 import { SettingsView } from './features/settings/SettingsView';
+import {
+  shortcutActionForEvent,
+  shortcutAriaKeyshortcuts,
+  type ShortcutMap,
+} from './features/settings/shortcuts';
 import { exitApplication, listenForNativeExitRequest } from './features/window/nativeExit';
 import { listenForOpenSettings } from './features/settings/settingsMenu';
 import { openFilesAndFoldersSystemSettings } from './features/settings/systemSettings';
@@ -479,6 +484,7 @@ export function App({
     initialPreferences.editorLineWrapping,
   );
   const [editorWrapColumn, setEditorWrapColumn] = useState(initialPreferences.editorWrapColumn);
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(initialPreferences.shortcuts);
   const [repositoryBasePath, setRepositoryBasePath] = useState(
     initialPreferences.repositoryBasePath ?? '',
   );
@@ -562,6 +568,10 @@ export function App({
   const operationExecutionRef = useRef(false);
   const logoRequestsRef = useRef(new Set<string>());
   const branchRequestIdRef = useRef(0);
+  const diffShortcutHandlerRef = useRef<
+    | ((action: 'commit' | 'pull' | 'push' | 'fetch' | 'editFile' | 'imagePreview') => void)
+    | undefined
+  >(undefined);
   const workspaceViewTransitionTimerRef = useRef<number | undefined>(undefined);
   const updateCheckInFlightRef = useRef(false);
   const manualUpdateCheckRequestedRef = useRef(false);
@@ -980,6 +990,7 @@ export function App({
     setStickyFileHeaders(DEFAULT_PREFERENCES.stickyFileHeaders);
     setEditorLineWrapping(DEFAULT_PREFERENCES.editorLineWrapping);
     setEditorWrapColumn(DEFAULT_PREFERENCES.editorWrapColumn);
+    setShortcuts(DEFAULT_PREFERENCES.shortcuts);
     setRepositoryBasePath('');
     updatePreferences((current) => {
       const next = { ...current };
@@ -1020,8 +1031,8 @@ export function App({
 
   useEffect(() => {
     applyDocumentLanguage(language);
-    void applyNativeLanguage(language).catch(() => undefined);
-  }, [language]);
+    void applyNativeLanguage(language, shortcuts.settings).catch(() => undefined);
+  }, [language, shortcuts.settings]);
 
   useEffect(() => {
     if (repositoryBasePath) return;
@@ -1085,6 +1096,7 @@ export function App({
       stickyFileHeaders,
       editorLineWrapping,
       editorWrapColumn,
+      shortcuts,
       ...(repositoryBasePath ? { repositoryBasePath } : {}),
       paneWidths,
       terminal: terminalPreferences,
@@ -1103,6 +1115,7 @@ export function App({
     language,
     paneWidths,
     repositoryBasePath,
+    shortcuts,
     splitStageView,
     useConventionalCommits,
     stickyFileHeaders,
@@ -1950,74 +1963,71 @@ export function App({
   }, [adapter, t]);
 
   useEffect(() => {
-    const handleRepositoryShortcut = (event: KeyboardEvent): void => {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        event.isComposing ||
-        event.key.toLocaleLowerCase() !== 'o' ||
-        !event.metaKey ||
-        !event.shiftKey ||
-        event.altKey ||
-        event.ctrlKey ||
-        addRepositoryDialog ||
-        pendingAction ||
-        pendingNavigation ||
-        pendingOperationAction ||
-        operationProgressRef.current ||
-        errors.length > 0 ||
-        branchDialog
-      ) {
+    const handleShortcut = (event: KeyboardEvent): void => {
+      const action = shortcutActionForEvent(shortcuts, event);
+      if (!action) return;
+      event.preventDefault();
+      if (document.querySelector('[aria-modal="true"]')) return;
+      event.stopPropagation();
+      if (event.repeat || event.isComposing) return;
+      if (action === 'settings') {
+        requestNavigationRef.current({ page: 'settings' });
         return;
       }
-      if (!workspaceRef.current.repos.length) return;
-      event.preventDefault();
-      openRepositorySwitcher();
-    };
-    window.addEventListener('keydown', handleRepositoryShortcut);
-    return () => window.removeEventListener('keydown', handleRepositoryShortcut);
-  }, [
-    addRepositoryDialog,
-    branchDialog,
-    errors.length,
-    openRepositorySwitcher,
-    pendingAction,
-    pendingNavigation,
-    pendingOperationAction,
-  ]);
-
-  useEffect(() => {
-    const handleTerminalShortcut = (event: KeyboardEvent): void => {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        event.isComposing ||
-        document.querySelector('[aria-modal="true"]') ||
-        event.key.toLocaleLowerCase() !== 'j' ||
-        !event.metaKey ||
-        event.shiftKey ||
-        event.altKey ||
-        event.ctrlKey
-      )
+      if (action === 'repositories') {
+        requestNavigationRef.current({ page: 'repositories' });
         return;
+      }
+      if (action === 'activity') {
+        if (!selectedRepo(workspaceRef.current)) return;
+        requestNavigationRef.current({ page: 'activity' });
+        return;
+      }
+      if (action === 'diff' || action === 'history') {
+        if (!selectedRepo(workspaceRef.current)) return;
+        requestNavigationRef.current({ page: 'workspace', view: action });
+        return;
+      }
+      if (action === 'repositorySwitcher') {
+        if (!workspaceRef.current.repos.length || addRepositoryDialog || branchDialog) return;
+        openRepositorySwitcher();
+        return;
+      }
+      if (action === 'branchSwitcher') {
+        openBranchSwitcher();
+        return;
+      }
       const current = selectedRepo(workspaceRef.current);
-      if (!current) return;
-      event.preventDefault();
-      setRepositoryTerminals((terminals) =>
-        terminals[current.path]
-          ? terminals
-          : { ...terminals, [current.path]: createTerminalState() },
-      );
-      const isDiff = pageRef.current === 'workspace' && workspaceViewRef.current === 'diff';
-      setTerminalOpenPaths((paths) => ({
-        ...paths,
-        [current.path]: isDiff ? !paths[current.path] : true,
-      }));
-      requestNavigationRef.current({ repoId: current.repoId, page: 'workspace', view: 'diff' });
+      if (action === 'terminal') {
+        if (!current) return;
+        setRepositoryTerminals((terminals) =>
+          terminals[current.path]
+            ? terminals
+            : { ...terminals, [current.path]: createTerminalState() },
+        );
+        const isDiff = pageRef.current === 'workspace' && workspaceViewRef.current === 'diff';
+        setTerminalOpenPaths((paths) => ({
+          ...paths,
+          [current.path]: isDiff ? !paths[current.path] : true,
+        }));
+        requestNavigationRef.current({ repoId: current.repoId, page: 'workspace', view: 'diff' });
+        return;
+      }
+      if (action === 'historySearch') {
+        if (pageRef.current === 'workspace' && workspaceViewRef.current === 'history') {
+          const search = document.querySelector<HTMLInputElement>('.history-search input');
+          search?.focus();
+          search?.select();
+        }
+        return;
+      }
+      if (current && pageRef.current === 'workspace' && workspaceViewRef.current === 'diff') {
+        diffShortcutHandlerRef.current?.(action);
+      }
     };
-    window.addEventListener('keydown', handleTerminalShortcut);
-    return () => window.removeEventListener('keydown', handleTerminalShortcut);
-  }, []);
+    window.addEventListener('keydown', handleShortcut, true);
+    return () => window.removeEventListener('keydown', handleShortcut, true);
+  }, [addRepositoryDialog, branchDialog, openBranchSwitcher, openRepositorySwitcher, shortcuts]);
 
   const applyOutcome = (snapshot?: RepoSnapshot): void => {
     if (snapshot) setWorkspace((current) => replaceRepo(current, snapshot));
@@ -2339,7 +2349,7 @@ export function App({
     let alive = true;
     let unlisten: (() => void) | undefined;
     void listenForOpenSettings(() => {
-      if (operationProgressRef.current) return;
+      if (operationProgressRef.current || document.querySelector('[aria-modal="true"]')) return;
       requestNavigation({ page: 'settings' });
     })
       .then((dispose) => {
@@ -2574,6 +2584,7 @@ export function App({
                         })}
                         aria-haspopup="dialog"
                         aria-expanded={repositorySwitcherOpen}
+                        aria-keyshortcuts={shortcutAriaKeyshortcuts(shortcuts.repositorySwitcher)}
                         data-repository-path={repo.path}
                         onClick={openRepositorySwitcher}
                       >
@@ -2597,6 +2608,7 @@ export function App({
                         })}
                         aria-haspopup="dialog"
                         aria-expanded={Boolean(branchDialog)}
+                        aria-keyshortcuts={shortcutAriaKeyshortcuts(shortcuts.branchSwitcher)}
                         onClick={openBranchSwitcher}
                       >
                         <GitBranch aria-hidden="true" focusable="false" />
@@ -2614,6 +2626,7 @@ export function App({
                   aria-label={t('diff')}
                   tooltip={t('diff')}
                   aria-current={activeNavigationPage === 'diff' ? 'page' : undefined}
+                  aria-keyshortcuts={shortcutAriaKeyshortcuts(shortcuts.diff)}
                   disabled={!repo}
                   onClick={() => {
                     if (page !== 'workspace' || activeWorkspaceView !== 'diff')
@@ -2628,6 +2641,7 @@ export function App({
                   aria-label={t('history')}
                   tooltip={t('history')}
                   aria-current={activeNavigationPage === 'history' ? 'page' : undefined}
+                  aria-keyshortcuts={shortcutAriaKeyshortcuts(shortcuts.history)}
                   disabled={!repo}
                   onClick={() => {
                     if (page !== 'workspace' || activeWorkspaceView !== 'history')
@@ -2642,6 +2656,7 @@ export function App({
                   aria-label={t('appActivity')}
                   tooltip={t('appActivity')}
                   aria-current={activeNavigationPage === 'activity' ? 'page' : undefined}
+                  aria-keyshortcuts={shortcutAriaKeyshortcuts(shortcuts.activity)}
                   disabled={!repo}
                   onClick={() => {
                     if (page !== 'activity') requestNavigation({ page: 'activity' });
@@ -2655,6 +2670,7 @@ export function App({
                   aria-label={t('repositoryList')}
                   tooltip={t('repositoryList')}
                   aria-current={activeNavigationPage === 'repositories' ? 'page' : undefined}
+                  aria-keyshortcuts={shortcutAriaKeyshortcuts(shortcuts.repositories)}
                   onClick={() => {
                     if (repositoryLandingVisible) {
                       focusRepositoryList();
@@ -2672,6 +2688,7 @@ export function App({
                   aria-label={t('appSettings')}
                   tooltip={t('appSettings')}
                   aria-current={activeNavigationPage === 'settings' ? 'page' : undefined}
+                  aria-keyshortcuts={shortcutAriaKeyshortcuts(shortcuts.settings)}
                   onClick={() => {
                     if (page === 'settings') {
                       focusSettingsCategory();
@@ -2712,6 +2729,7 @@ export function App({
               stickyFileHeaders={stickyFileHeaders}
               editorLineWrapping={editorLineWrapping}
               editorWrapColumn={editorWrapColumn}
+              shortcuts={shortcuts}
               terminal={terminalPreferences}
               {...(toolchainStatus ? { toolchainStatus } : {})}
               toolchainBusy={toolchainBusy}
@@ -2732,6 +2750,7 @@ export function App({
               onStickyFileHeadersChange={setStickyFileHeaders}
               onEditorLineWrappingChange={setEditorLineWrapping}
               onEditorWrapColumnChange={setEditorWrapColumn}
+              onShortcutsChange={setShortcuts}
               onTerminalChange={setTerminalPreferences}
               onResetPaneWidths={() => {
                 setPaneWidths(DEFAULT_PREFERENCES.paneWidths);
@@ -2864,10 +2883,14 @@ export function App({
                       stickyFileHeaders={stickyFileHeaders}
                       editorLineWrapping={editorLineWrapping}
                       editorWrapColumn={editorWrapColumn}
+                      shortcuts={shortcuts}
                       sidebarVisible={sidebarVisible}
                       onPaneWidthsChange={(diff) =>
                         setPaneWidths((current) => ({ ...current, diff }))
                       }
+                      onShortcutHandlerChange={(handler) => {
+                        diffShortcutHandlerRef.current = handler;
+                      }}
                       terminal={repositoryTerminals[repo.path]}
                       terminalPreferences={terminalPreferences}
                       onTerminalPreferencesChange={setTerminalPreferences}
@@ -2923,6 +2946,7 @@ export function App({
                       lineWrapping={editorLineWrapping}
                       wrapColumn={editorWrapColumn}
                       stickyFileHeaders={stickyFileHeaders}
+                      historySearchShortcut={shortcuts.historySearch}
                       paneWidths={paneWidths.history}
                       onPaneWidthsChange={({ left }) =>
                         setPaneWidths((current) => ({ ...current, history: { left } }))

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkspaceAdapterError, type WorkspaceAdapter } from '../../adapters/workspaceAdapter';
 import type { ConflictDocument, QueryResult, WorkspaceAction } from '../../domain/workspace';
+import { DEFAULT_SHORTCUTS } from '../settings/shortcuts';
 import { conflictDocument, repoSnapshot } from '../../test/unit/fixtures';
 import { DiffView } from './DiffView';
 
@@ -59,6 +60,7 @@ interface MockFileEditorSurfaceProps {
   lineWrapping?: boolean;
   wrapColumn?: number;
   initialScrollLine?: number;
+  shortcut?: string;
   leadingHeaderActions?: ReactNode;
   headerActions?: ReactNode;
   displayRequestRef?: RefObject<(() => void) | null>;
@@ -67,13 +69,19 @@ interface MockFileEditorSurfaceProps {
   onLeaveHandleChange?: (handle: { save: () => Promise<boolean> } | null) => void;
 }
 
-const { conflictSaveMock, conflictSurfaceMock, diffSurfaceMock, imagePreviewToggleMock } =
-  vi.hoisted(() => ({
-    conflictSaveMock: vi.fn<() => void>(),
-    conflictSurfaceMock: vi.fn<(props: MockConflictSurfaceProps) => void>(),
-    diffSurfaceMock: vi.fn<(props: MockDiffSurfaceProps) => void>(),
-    imagePreviewToggleMock: vi.fn<(pressed: boolean, disabled: boolean | undefined) => void>(),
-  }));
+const {
+  conflictSaveMock,
+  conflictSurfaceMock,
+  diffSurfaceMock,
+  fileEditorSurfaceMock,
+  imagePreviewToggleMock,
+} = vi.hoisted(() => ({
+  conflictSaveMock: vi.fn<() => void>(),
+  conflictSurfaceMock: vi.fn<(props: MockConflictSurfaceProps) => void>(),
+  diffSurfaceMock: vi.fn<(props: MockDiffSurfaceProps) => void>(),
+  fileEditorSurfaceMock: vi.fn<(props: MockFileEditorSurfaceProps) => void>(),
+  imagePreviewToggleMock: vi.fn<(pressed: boolean, disabled: boolean | undefined) => void>(),
+}));
 
 vi.mock('./DiffSurface', () => ({
   DiffSurface: (props: MockDiffSurfaceProps) => {
@@ -235,6 +243,7 @@ vi.mock('../conflict/ConflictSurface', () => ({
 }));
 vi.mock('./FileEditorSurface', () => ({
   FileEditorSurface: (props: MockFileEditorSurfaceProps) => {
+    fileEditorSurfaceMock(props);
     useImperativeHandle(props.displayRequestRef, () => props.onDisplay);
     return (
       <main
@@ -361,6 +370,7 @@ beforeEach(() => {
   conflictSaveMock.mockClear();
   conflictSurfaceMock.mockClear();
   diffSurfaceMock.mockClear();
+  fileEditorSurfaceMock.mockClear();
   imagePreviewToggleMock.mockClear();
 });
 
@@ -742,6 +752,60 @@ rename to new.png
     expect(screen.getAllByTestId('diff-surface')).toHaveLength(1);
   });
 
+  it('toggles the primary SVG preview after its normally sized diff is collapsed', async () => {
+    const user = userEvent.setup();
+    let shortcutHandler:
+      | ((action: 'commit' | 'pull' | 'push' | 'fetch' | 'editFile' | 'imagePreview') => void)
+      | undefined;
+    const adapter = adapterWithDiff();
+    adapter.query = vi.fn<WorkspaceAdapter['query']>(async (request) => {
+      if (request.kind !== 'diff') return { kind: 'activity', entries: [] };
+      const path = request.path;
+      return {
+        kind: 'diff',
+        diff: {
+          diffId: `revision-${path}`,
+          repoId: request.repoId,
+          path,
+          area: request.area,
+          generation: 1,
+          patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`,
+          binary: false,
+          tooLarge: false,
+        },
+      };
+    });
+    render(
+      <DiffView
+        repo={repoSnapshot({
+          changes: [
+            { path: 'first.svg', area: 'unstaged', status: 'modified' },
+            { path: 'second.svg', area: 'unstaged', status: 'modified' },
+          ],
+        })}
+        adapter={adapter}
+        onAction={async () => undefined}
+        onShortcutHandlerChange={(handler) => {
+          shortcutHandler = handler;
+        }}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    await user.click(changeRow(/first\.svg/u));
+    fireEvent.click(changeRow(/second\.svg/u), { shiftKey: true });
+    await waitFor(() => expect(screen.getAllByText('Image preview content')).toHaveLength(2));
+    await user.click(screen.getByRole('button', { name: 'Collapse second.svg diff' }));
+
+    act(() => shortcutHandler?.('imagePreview'));
+
+    const toggles = screen.getAllByRole('button', { name: 'Image preview' });
+    expect(toggles[0]).toHaveAttribute('aria-pressed', 'true');
+    expect(toggles[1]).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getAllByText('Image preview content')).toHaveLength(1);
+  });
+
   it('forwards diff query failures to the shared error dialog handler', async () => {
     const failure = new Error('Diff query failed.');
     const adapter = adapterWithDiff();
@@ -968,7 +1032,8 @@ rename to new.png
     );
   });
 
-  it('disables line selection for a patch containing multiple files', async () => {
+  it('keeps line selection available for a patch containing multiple files without partial Git actions', async () => {
+    const user = userEvent.setup();
     render(
       <DiffView
         repo={repoSnapshot({
@@ -986,11 +1051,45 @@ rename to new.png
     await screen.findByTestId('diff-surface');
     expect(diffSurfaceMock.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({
-        selectable: false,
+        selectable: true,
         source: expect.objectContaining({ kind: 'codeView' }),
       }),
     );
     expect(diffSurfaceMock.mock.lastCall?.[0]).not.toHaveProperty('hunkAction');
+
+    await user.click(screen.getByRole('button', { name: 'Select diff lines' }));
+    await user.click(screen.getByRole('button', { name: 'Open selection menu' }));
+    const menu = screen.getByRole('menu', { name: 'Selected lines' });
+    expect(within(menu).getByRole('menuitem', { name: 'Edit Lines' })).toBeVisible();
+    expect(within(menu).getByRole('menuitem', { name: 'Copy Selected Lines' })).toBeVisible();
+    expect(within(menu).queryByRole('menuitem', { name: 'Stage Selected Lines' })).toBeNull();
+  });
+
+  it('keeps line selection available for an untracked file without partial Git actions', async () => {
+    const user = userEvent.setup();
+    render(
+      <DiffView
+        repo={repoSnapshot({
+          changes: [{ path: 'src/new.ts', area: 'untracked', status: 'added' }],
+        })}
+        adapter={adapterWithDiff()}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    await screen.findByTestId('diff-surface');
+    expect(diffSurfaceMock.mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({ selectable: true }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Select diff lines' }));
+    await user.click(screen.getByRole('button', { name: 'Open selection menu' }));
+    const menu = screen.getByRole('menu', { name: 'Selected lines' });
+    expect(within(menu).getByRole('menuitem', { name: 'Edit Lines' })).toBeVisible();
+    expect(within(menu).getByRole('menuitem', { name: 'Copy Selected Lines' })).toBeVisible();
+    expect(within(menu).queryByRole('menuitem', { name: 'Stage Selected Lines' })).toBeNull();
   });
 
   it.each([
@@ -1598,7 +1697,7 @@ rename to new.png
 
     await screen.findByTestId('diff-surface');
     expect(diffSurfaceMock.mock.lastCall?.[0]).toEqual(
-      expect.objectContaining({ selectable: false }),
+      expect.objectContaining({ selectable: true }),
     );
     expect(
       screen.getByText(
@@ -1865,6 +1964,7 @@ rename to new.png
         onAction={async () => undefined}
         editorLineWrapping
         editorWrapColumn={96}
+        shortcuts={DEFAULT_SHORTCUTS}
         paneWidths={{ left: 240, right: 330 }}
         onPaneWidthsChange={() => undefined}
       />,
@@ -1887,6 +1987,7 @@ rename to new.png
       screen.getByRole('textbox', { name: 'Edit src/app.ts' }).closest('main'),
     ).toHaveAttribute('data-wrap-column', '96');
     expect(screen.queryByTestId('diff-surface')).not.toBeInTheDocument();
+    expect(fileEditorSurfaceMock.mock.lastCall?.[0]?.shortcut).toBe('Meta+E');
 
     await user.click(screen.getByRole('button', { name: 'Display' }));
     expect(await screen.findByTestId('diff-surface')).toBeVisible();

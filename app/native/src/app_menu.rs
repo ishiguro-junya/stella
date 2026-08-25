@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 const SETTINGS_MENU_ID: &str = "stella-settings";
 const CHECK_UPDATES_MENU_ID: &str = "stella-check-updates";
-const SETTINGS_MENU_ACCELERATOR: &str = "Cmd+,";
+const SETTINGS_MENU_ACCELERATOR: &str = "Cmd+5";
 const MENU_EVENT_TARGET: &str = "main";
 const OPEN_SETTINGS_EVENT: &str = "stella://open-settings";
 const CHECK_UPDATES_EVENT: &str = "stella://check-updates";
@@ -121,12 +121,13 @@ fn startup_date() -> Option<&'static str> {
 }
 
 pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    build_for_language(app, initial_language())
+    build_for_language(app, initial_language(), SETTINGS_MENU_ACCELERATOR)
 }
 
 fn build_for_language<R: Runtime>(
     app: &AppHandle<R>,
     language: AppLanguage,
+    settings_accelerator: &str,
 ) -> tauri::Result<Menu<R>> {
     let text = labels(language);
     let package = app.package_info();
@@ -144,8 +145,10 @@ fn build_for_language<R: Runtime>(
         app.config().bundle.copyright.as_deref(),
         Some(ABOUT_ICON.clone()),
     );
-    let settings = MenuItemBuilder::with_id(SETTINGS_MENU_ID, text.native_menu_settings.as_str())
-        .accelerator(SETTINGS_MENU_ACCELERATOR)
+    let settings_builder =
+        MenuItemBuilder::with_id(SETTINGS_MENU_ID, text.native_menu_settings.as_str());
+    let settings = settings_builder
+        .accelerator(settings_accelerator)
         .build(app)?;
     let check_updates = MenuItemBuilder::with_id(
         CHECK_UPDATES_MENU_ID,
@@ -210,10 +213,73 @@ fn build_for_language<R: Runtime>(
 }
 
 #[tauri::command]
-pub(crate) fn set_app_language(app: AppHandle, language: AppLanguage) -> Result<(), String> {
-    let menu = build_for_language(&app, language).map_err(|error| error.to_string())?;
-    app.set_menu(menu).map_err(|error| error.to_string())?;
-    Ok(())
+pub(crate) fn set_app_language(
+    app: AppHandle,
+    language: AppLanguage,
+    settings_accelerator: String,
+) -> Result<(), String> {
+    validate_settings_accelerator(&settings_accelerator)?;
+    replace_menu_after_build(
+        || {
+            build_for_language(&app, language, &settings_accelerator)
+                .map_err(|error| error.to_string())
+        },
+        |menu| {
+            app.set_menu(menu)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        },
+    )
+}
+
+fn validate_settings_accelerator(value: &str) -> Result<(), String> {
+    let parts = value.split('+').collect::<Vec<_>>();
+    let Some((key, modifiers)) = parts.split_last() else {
+        return Err("設定ショートカットが不正です。".to_owned());
+    };
+    if modifiers.is_empty()
+        || !matches!(
+            *key,
+            "Enter"
+                | "Escape"
+                | "Tab"
+                | "Space"
+                | "ArrowUp"
+                | "ArrowDown"
+                | "ArrowLeft"
+                | "ArrowRight"
+                | "Home"
+                | "End"
+        ) && !(key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase()
+            || key.len() == 1 && key.as_bytes()[0].is_ascii_digit())
+    {
+        return Err("設定ショートカットが不正です。".to_owned());
+    }
+    let mut has_primary_modifier = false;
+    for modifier in modifiers {
+        if !matches!(*modifier, "Cmd" | "Ctrl" | "Alt" | "Shift")
+            || modifiers
+                .iter()
+                .filter(|current| *current == modifier)
+                .count()
+                != 1
+        {
+            return Err("設定ショートカットが不正です。".to_owned());
+        }
+        has_primary_modifier |= matches!(*modifier, "Cmd" | "Ctrl" | "Alt");
+    }
+    if has_primary_modifier {
+        Ok(())
+    } else {
+        Err("設定ショートカットが不正です。".to_owned())
+    }
+}
+
+fn replace_menu_after_build<Menu>(
+    build_menu: impl FnOnce() -> Result<Menu, String>,
+    replace_menu: impl FnOnce(Menu) -> Result<(), String>,
+) -> Result<(), String> {
+    replace_menu(build_menu()?)
 }
 
 #[cfg(target_os = "macos")]
@@ -309,7 +375,7 @@ mod tests {
         assert!(is_settings_event(&MenuId::new(SETTINGS_MENU_ID)));
         assert!(is_check_updates_event(&MenuId::new(CHECK_UPDATES_MENU_ID)));
         assert!(!is_settings_event(&MenuId::new("quit")));
-        assert_eq!(SETTINGS_MENU_ACCELERATOR, "Cmd+,");
+        assert_eq!(SETTINGS_MENU_ACCELERATOR, "Cmd+5");
     }
 
     #[test]
@@ -317,6 +383,49 @@ mod tests {
         assert_eq!(MENU_EVENT_TARGET, "main");
         assert_eq!(OPEN_SETTINGS_EVENT, "stella://open-settings");
         assert_eq!(CHECK_UPDATES_EVENT, "stella://check-updates");
+    }
+
+    #[test]
+    fn settings_menu_rebuild_applies_changed_accelerators() {
+        let mut applied = Vec::new();
+        replace_menu_after_build(
+            || Ok("Cmd+R".to_owned()),
+            |accelerator| {
+                applied.push(accelerator);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(applied, vec!["Cmd+R".to_owned()]);
+    }
+
+    #[test]
+    fn settings_menu_rebuild_keeps_the_current_menu_when_accelerator_parsing_fails() {
+        let mut replaced = false;
+        let result = replace_menu_after_build(
+            || {
+                validate_settings_accelerator("Cmd+NotAKey")?;
+                Ok(())
+            },
+            |_| {
+                replaced = true;
+                Ok(())
+            },
+        );
+
+        assert_eq!(result, Err("設定ショートカットが不正です。".to_owned()));
+        assert!(!replaced);
+    }
+
+    #[test]
+    fn settings_accelerator_rejects_invalid_bindings_before_menu_replacement() {
+        assert!(validate_settings_accelerator("Cmd+5").is_ok());
+        assert!(validate_settings_accelerator("Cmd+ArrowLeft").is_ok());
+        assert!(validate_settings_accelerator("Cmd+Ctrl+Alt+Shift+P").is_ok());
+        assert!(validate_settings_accelerator("Cmd+NotAKey").is_err());
+        assert!(validate_settings_accelerator("Shift+P").is_err());
+        assert!(validate_settings_accelerator("Cmd+Cmd+P").is_err());
     }
 
     #[test]

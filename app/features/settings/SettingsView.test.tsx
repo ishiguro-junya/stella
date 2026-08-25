@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { SettingsView, type SettingsViewProps } from './SettingsView';
+import { DEFAULT_SHORTCUTS } from './shortcuts';
 
 describe('SettingsView', () => {
   it('switches between all setting categories without changing setting behavior', async () => {
@@ -30,6 +31,7 @@ describe('SettingsView', () => {
       onIgnorePatternsChange: vi.fn<SettingsViewProps['onIgnorePatternsChange']>(),
       onToolchainModeChange: vi.fn<SettingsViewProps['onToolchainModeChange']>(),
       onTerminalChange: vi.fn<SettingsViewProps['onTerminalChange']>(),
+      onShortcutsChange: vi.fn<NonNullable<SettingsViewProps['onShortcutsChange']>>(),
       onResetAllSettings: vi.fn<SettingsViewProps['onResetAllSettings']>(async () => undefined),
     };
     const settingsProps: ComponentProps<typeof SettingsView> = {
@@ -71,6 +73,7 @@ describe('SettingsView', () => {
     };
     const { rerender } = render(<SettingsView {...settingsProps} />);
     const generalButton = screen.getByRole('button', { name: 'General' });
+    const shortcutsButton = screen.getByRole('button', { name: 'Shortcuts' });
     const permissionsButton = screen.getByRole('button', { name: 'Permissions' });
     const appearanceButton = screen.getByRole('button', { name: 'Appearance' });
     const diffButton = screen.getByRole('button', { name: 'Diff' });
@@ -85,6 +88,7 @@ describe('SettingsView', () => {
     expect(generalButton).toHaveFocus();
     expect(generalButton).toHaveAttribute('aria-current', 'page');
     for (const button of [
+      shortcutsButton,
       permissionsButton,
       appearanceButton,
       diffButton,
@@ -107,6 +111,151 @@ describe('SettingsView', () => {
     expect(generalButton).toHaveFocus();
     expect(generalButton).toHaveAttribute('aria-current', 'page');
     expect(categoryNavigation).toHaveClass('is-keyboard-navigating');
+
+    await user.keyboard('{End}');
+    expect(shortcutsButton).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(gitButton).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(shortcutsButton).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(generalButton).toHaveFocus();
+
+    await user.click(shortcutsButton);
+    const commitShortcut = screen.getByRole('button', {
+      name: 'Commit, current shortcut Command + Left Arrow, change',
+    });
+    expect(commitShortcut).toHaveTextContent('⌘ + ←');
+    expect(commitShortcut).not.toHaveTextContent('Change');
+    expect(commitShortcut.querySelector('kbd')).not.toBeInTheDocument();
+    await user.click(commitShortcut);
+    const shortcutDialog = screen.getByRole('dialog', { name: 'Shortcut for “Commit”' });
+    const candidateInput = within(shortcutDialog).getByRole('textbox', { name: 'New shortcut' });
+    const recordingStatus = within(shortcutDialog).getByRole('status');
+    const saveShortcut = within(shortcutDialog).getByRole('button', { name: 'Save' });
+    expect(candidateInput).toHaveFocus();
+    expect(candidateInput).toHaveValue('');
+    expect(candidateInput).toHaveAttribute('readonly');
+    expect(candidateInput).toHaveAttribute('aria-describedby', 'shortcut-recording-instructions');
+    expect(recordingStatus).toHaveTextContent('Waiting for a new shortcut for Commit');
+    expect(saveShortcut).toBeDisabled();
+    expect(shortcutDialog.querySelector('#shortcut-recording-current')).toHaveAttribute(
+      'aria-labelledby',
+      'shortcut-recording-current-label shortcut-recording-current-spoken',
+    );
+    const currentShortcut = shortcutDialog.querySelector('#shortcut-recording-current');
+    expect(currentShortcut?.parentElement).toHaveClass('shortcut-recording-field');
+    expect(candidateInput.parentElement).toHaveClass('shortcut-recording-field');
+    expect(currentShortcut).toHaveClass('shortcut-recording-control');
+    expect(candidateInput).toHaveClass('shortcut-recording-control');
+    expect(commitShortcut).toHaveAttribute('aria-expanded', 'true');
+    expect(recordingStatus).toHaveAttribute('aria-live', 'polite');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(commitShortcut).toHaveFocus();
+    expect(handlers.onShortcutsChange).not.toHaveBeenCalled();
+
+    await user.click(commitShortcut);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.keyboard('{Meta>}k{/Meta}');
+    expect(handlers.onShortcutsChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'New shortcut' })).toHaveValue('⌘ + K');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent('New shortcut for Commit: Command + K');
+    await user.keyboard(' ');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(handlers.onShortcutsChange).not.toHaveBeenCalled();
+    expect(commitShortcut).toHaveFocus();
+
+    await user.click(commitShortcut);
+    expect(screen.getByRole('textbox', { name: 'New shortcut' })).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.keyboard('{Meta>}k{/Meta}');
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(handlers.onShortcutsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ commit: { key: 'K', meta: true } }),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(commitShortcut).toHaveFocus();
+
+    const historyShortcutRow = screen
+      .getByRole('heading', { name: 'Open History' })
+      .closest('section')!;
+    const historyShortcut = within(historyShortcutRow).getByRole('button', {
+      name: 'Open History, current shortcut Command + 2, change',
+    });
+    await user.click(historyShortcut);
+    await user.keyboard('{Meta>}1{/Meta}');
+    expect(screen.getByRole('alert')).toHaveTextContent('already assigned');
+    expect(screen.getByRole('textbox', { name: 'New shortcut' })).toHaveValue('⌘ + 1');
+    expect(screen.getByRole('textbox', { name: 'New shortcut' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'New shortcut' })).toHaveAttribute(
+      'aria-describedby',
+      expect.stringContaining('shortcut-recording-error'),
+    );
+    expect(
+      screen.getByRole('textbox', { name: 'New shortcut' }).parentElement?.nextElementSibling,
+    ).toBe(screen.getByRole('alert'));
+
+    await user.keyboard('{Meta>}s{/Meta}');
+    expect(screen.getByRole('alert')).toHaveTextContent('reserved');
+    expect(screen.getByRole('textbox', { name: 'New shortcut' })).toHaveValue('⌘ + S');
+    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
+    await user.keyboard('{Meta>}k{/Meta}');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'New shortcut' })).toHaveValue('⌘ + K');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await user.tab();
+    const cancelRecording = within(screen.getByRole('dialog')).getByRole('button', {
+      name: 'Cancel',
+    });
+    expect(cancelRecording).toHaveFocus();
+    fireEvent.keyDown(cancelRecording, { key: 'Meta', metaKey: true });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(cancelRecording, { key: 'Tab', isComposing: true })).toBe(false);
+    expect(cancelRecording).toHaveFocus();
+    expect(
+      fireEvent.keyDown(cancelRecording, { key: 'Tab', shiftKey: true, isComposing: true }),
+    ).toBe(false);
+    expect(cancelRecording).toHaveFocus();
+    const backgroundKeyDown = vi.fn<(event: KeyboardEvent) => void>();
+    window.addEventListener('keydown', backgroundKeyDown);
+    expect(fireEvent.keyDown(cancelRecording, { key: 'Escape', isComposing: true })).toBe(false);
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(fireEvent.keyDown(cancelRecording, { key: 'r', metaKey: true, repeat: true })).toBe(
+      false,
+    );
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(backgroundKeyDown).not.toHaveBeenCalled();
+    window.removeEventListener('keydown', backgroundKeyDown);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Close dialog' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(historyShortcut).toHaveFocus();
+    expect(handlers.onShortcutsChange).toHaveBeenCalledOnce();
+
+    await user.click(historyShortcut);
+    await user.keyboard('{Meta>}k{/Meta}');
+    fireEvent.click(screen.getByRole('dialog').parentElement!);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(historyShortcut).toHaveFocus();
+    expect(handlers.onShortcutsChange).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Reset Shortcuts' }));
+    expect(handlers.onShortcutsChange).toHaveBeenLastCalledWith(DEFAULT_SHORTCUTS);
+    await user.click(generalButton);
 
     expect(
       screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),

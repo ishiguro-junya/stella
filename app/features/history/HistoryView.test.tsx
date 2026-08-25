@@ -766,6 +766,13 @@ diff --git a/second.svg b/second.svg
 
     expect(first).toHaveFocus();
     expect(first).toHaveAttribute('aria-current', 'true');
+
+    await user.keyboard('{End}');
+    expect(second).toHaveFocus();
+    expect(second).toHaveAttribute('aria-current', 'true');
+    await user.keyboard('{Home}');
+    expect(first).toHaveFocus();
+    expect(first).toHaveAttribute('aria-current', 'true');
   });
 
   it('moves once for every rapid global arrow-key event', async () => {
@@ -924,6 +931,41 @@ diff --git a/second.svg b/second.svg
     expect(onAction).toHaveBeenCalledWith({ kind: 'checkoutBranch', name: 'topic-b' });
   });
 
+  it('checks out a local branch selected from the commit action menu', async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn<(action: WorkspaceAction) => Promise<void>>(async () => undefined);
+    const adapter = adapterWithQuery(
+      vi.fn<WorkspaceAdapter['query']>(async (request) => {
+        if (request.kind === 'commitDetails') {
+          return {
+            kind: 'commitDetails' as const,
+            commit: { ...commitDetails(undefined), oid: request.oid, shortOid: request.oid },
+          };
+        }
+        if (request.kind === 'branches') return { kind: 'branches' as const, branches: [] };
+        return { kind: 'activity' as const, entries: [] };
+      }),
+    );
+    render(
+      <HistoryView
+        repo={repoSnapshot({
+          branch: { name: 'main', oid: 'main-oid', detached: false, ahead: 0, behind: 0 },
+          history: [commitSummary('feature-oid', [], ['refs/heads/feature'])],
+        })}
+        adapter={adapter}
+        onShowDiff={() => undefined}
+        onAction={onAction}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    const menu = await openCommitMenu(user, 'feature-oid');
+    await user.click(within(menu).getByRole('menuitem', { name: 'feature' }));
+
+    expect(onAction).toHaveBeenCalledWith({ kind: 'checkoutBranch', name: 'feature' });
+  });
+
   it('shows uncommitted changes before the commit list and opens Diff when selected', async () => {
     const user = userEvent.setup();
     const onShowDiff = vi.fn<() => void>();
@@ -988,7 +1030,7 @@ diff --git a/second.svg b/second.svg
     expect(within(historyPane).queryByText('Uncommitted changes')).not.toBeInTheDocument();
   });
 
-  it('searches operation history through the adapter and focuses the field with Command-F', async () => {
+  it('searches operation history through the adapter', async () => {
     const user = userEvent.setup();
     const searchResult = {
       ...commitSummary('remote-match', [], ['refs/remotes/origin/feature']),
@@ -1030,13 +1072,7 @@ diff --git a/second.svg b/second.svg
     );
 
     const search = screen.getByRole('searchbox', { name: 'Search history' });
-    act(() => {
-      window.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true }),
-      );
-    });
-    expect(search).toHaveFocus();
-
+    expect(search).toHaveAttribute('aria-keyshortcuts', 'Meta+F');
     await user.type(search, 'origin/feature');
     await waitFor(() =>
       expect(query).toHaveBeenCalledWith({
@@ -1079,6 +1115,7 @@ diff --git a/second.svg b/second.svg
     );
 
     const search = screen.getByRole('searchbox', { name: 'Search history' });
+    expect(search).toHaveAttribute('aria-keyshortcuts', 'Meta+F');
     fireEvent.change(search, { target: { value: 'claude' } });
     await act(async () => vi.advanceTimersByTime(349));
     expect(query.mock.calls.some(([request]) => request.kind === 'history')).toBe(false);

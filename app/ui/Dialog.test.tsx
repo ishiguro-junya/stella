@@ -28,6 +28,55 @@ function Harness() {
   );
 }
 
+function NonTabInitialFocusHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open non-tab dialog
+      </button>
+      {open ? (
+        <Dialog labelledBy="non-tab-dialog-title" onDismiss={() => setOpen(false)}>
+          <DialogHeader titleId="non-tab-dialog-title" title="Non-tab dialog" />
+          <DialogBody>
+            <button type="button">Previous</button>
+            <button type="button" data-dialog-initial-focus tabIndex={-1}>
+              Waiting for a shortcut
+            </button>
+          </DialogBody>
+          <DialogFooter>
+            <button type="button">Cancel</button>
+          </DialogFooter>
+        </Dialog>
+      ) : null}
+    </>
+  );
+}
+
+function InputInitialFocusHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open input dialog
+      </button>
+      {open ? (
+        <Dialog labelledBy="input-dialog-title" onDismiss={() => setOpen(false)}>
+          <DialogHeader titleId="input-dialog-title" title="Input dialog" />
+          <DialogBody>
+            <button type="button">Previous</button>
+            <input data-dialog-initial-focus readOnly aria-label="New shortcut" value="" />
+          </DialogBody>
+          <DialogFooter>
+            <button type="button">Cancel</button>
+            <button type="button">Save</button>
+          </DialogFooter>
+        </Dialog>
+      ) : null}
+    </>
+  );
+}
+
 function StackedHarness() {
   const [firstOpen, setFirstOpen] = useState(false);
   const [secondOpen, setSecondOpen] = useState(false);
@@ -78,6 +127,42 @@ describe('Dialog', () => {
 
     expect(screen.getByRole('alertdialog', { name: 'Confirm' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
+  it('cycles Shift+Tab from a non-tab initial focus target to the close button', async () => {
+    const user = userEvent.setup();
+    render(<NonTabInitialFocusHarness />);
+    await user.click(screen.getByRole('button', { name: 'Open non-tab dialog' }));
+    const initial = screen.getByText('Waiting for a shortcut');
+    expect(initial).toHaveFocus();
+
+    fireEvent.keyDown(initial, { key: 'Tab', shiftKey: true });
+
+    expect(screen.getByRole('button', { name: 'Close dialog' })).toHaveFocus();
+  });
+
+  it('moves from an initial read-only input to the next button with Tab', async () => {
+    const user = userEvent.setup();
+    render(<InputInitialFocusHarness />);
+    await user.click(screen.getByRole('button', { name: 'Open input dialog' }));
+    const input = screen.getByRole('textbox', { name: 'New shortcut' });
+    expect(input).toHaveFocus();
+
+    fireEvent.keyDown(input, { key: 'Tab' });
+
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
+  it('moves Shift+Tab to the previous focusable from an initial input in the tab order', async () => {
+    const user = userEvent.setup();
+    render(<InputInitialFocusHarness />);
+    await user.click(screen.getByRole('button', { name: 'Open input dialog' }));
+    const input = screen.getByRole('textbox', { name: 'New shortcut' });
+    expect(input).toHaveFocus();
+
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+
+    expect(screen.getByRole('button', { name: 'Previous' })).toHaveFocus();
   });
 
   it('uses the common regions and closes from the close button or backdrop only', async () => {

@@ -30,6 +30,7 @@ const screenshotMode = ['scr', 'vrt'].includes(process.env.STELLA_TEST_MODE ?? '
 const visualQaDirectory = process.env.STELLA_SCREENSHOT_OUTPUT ?? 'screenshots';
 const terminalMarkerFile = '.stella-vrt-terminal-starts';
 const terminalShellFile = '.stella-vrt-terminal-shell';
+const historyVisualCommitDate = '2025-11-04T12:00:00+09:00';
 
 async function listPngFiles(directory: string): Promise<string[]> {
   return (await readdir(directory, { recursive: true }))
@@ -404,7 +405,11 @@ read -r _ || exit 0
             .replace('ANGELS', 'DODGERS'),
         );
         await runGit(currentPath, ['add', 'README.md', 'assets/number-17.svg', uniformPath]);
-        await runGit(currentPath, ['commit', '-m', 'test: add history image previews']);
+        await runGit(currentPath, ['commit', '-m', 'test: add history image previews'], {
+          ...process.env,
+          GIT_AUTHOR_DATE: historyVisualCommitDate,
+          GIT_COMMITTER_DATE: historyVisualCommitDate,
+        });
         await writeRepositoryFile(currentPath, 'README.md', '# Stella Visual QA\n\nWorking tree\n');
       },
     );
@@ -449,6 +454,36 @@ read -r _ || exit 0
         ),
       ).toBe(true);
 
+      await $('button[data-settings-category="shortcuts"]').click();
+      await expect($('#settings-category-shortcuts-title')).toBeDisplayed();
+      await debugAt(`settings-shortcuts-en-${appearance}`);
+      await saveScreenshot(visualQaDirectory, appearance, join('settings', 'shortcuts', 'en.png'));
+      await $('.shortcut-binding-button').click();
+      await expect($('#shortcut-recording-candidate')).toBeDisplayed();
+      await debugAt(`settings-shortcuts-dialog-empty-en-${appearance}`);
+      await saveScreenshot(
+        visualQaDirectory,
+        appearance,
+        join('settings', 'shortcuts', 'dialog-empty-en.png'),
+      );
+      await browser.keys(['Meta', 'k']);
+      await debugAt(`settings-shortcuts-dialog-candidate-en-${appearance}`);
+      await saveScreenshot(
+        visualQaDirectory,
+        appearance,
+        join('settings', 'shortcuts', 'dialog-candidate-en.png'),
+      );
+      await browser.keys(['Meta', 's']);
+      await expect($('[role="alert"]')).toBeDisplayed();
+      await debugAt(`settings-shortcuts-dialog-error-en-${appearance}`);
+      await saveScreenshot(
+        visualQaDirectory,
+        appearance,
+        join('settings', 'shortcuts', 'dialog-error-en.png'),
+      );
+      await browser.keys(['Escape']);
+
+      await $('button[data-settings-category="general"]').click();
       await selectSetting('language', 'ja');
       await saveScreenshot(visualQaDirectory, appearance, join('settings', 'ja.png'));
       expect(
@@ -456,6 +491,35 @@ read -r _ || exit 0
           () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
         ),
       ).toBe(true);
+
+      await $('button[data-settings-category="shortcuts"]').click();
+      await expect($('#settings-category-shortcuts-title')).toBeDisplayed();
+      await debugAt(`settings-shortcuts-ja-${appearance}`);
+      await saveScreenshot(visualQaDirectory, appearance, join('settings', 'shortcuts', 'ja.png'));
+      await $('.shortcut-binding-button').click();
+      await expect($('#shortcut-recording-candidate')).toBeDisplayed();
+      await debugAt(`settings-shortcuts-dialog-empty-ja-${appearance}`);
+      await saveScreenshot(
+        visualQaDirectory,
+        appearance,
+        join('settings', 'shortcuts', 'dialog-empty-ja.png'),
+      );
+      await browser.keys(['Meta', 'k']);
+      await debugAt(`settings-shortcuts-dialog-candidate-ja-${appearance}`);
+      await saveScreenshot(
+        visualQaDirectory,
+        appearance,
+        join('settings', 'shortcuts', 'dialog-candidate-ja.png'),
+      );
+      await browser.keys(['Meta', 's']);
+      await expect($('[role="alert"]')).toBeDisplayed();
+      await debugAt(`settings-shortcuts-dialog-error-ja-${appearance}`);
+      await saveScreenshot(
+        visualQaDirectory,
+        appearance,
+        join('settings', 'shortcuts', 'dialog-error-ja.png'),
+      );
+      await browser.keys(['Escape']);
     });
   });
 

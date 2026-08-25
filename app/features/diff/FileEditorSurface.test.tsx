@@ -74,11 +74,12 @@ describe('FileEditorSurface', () => {
 
   it('shows one icon-only mode toggle and saves through Command-S with the original hash', async () => {
     const user = userEvent.setup();
-    const { props, onSave } = renderEditor();
+    const { props, onSave } = renderEditor({ shortcut: 'Meta+E' });
     const editor = screen.getByRole('textbox', { name: 'Edit src/app.ts' });
     const displayToggle = screen.getByRole('button', { name: 'Toggle file editing' });
 
     expect(displayToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(displayToggle).toHaveAttribute('aria-keyshortcuts', 'Meta+E');
     expect(displayToggle).not.toHaveAttribute('data-animate-on-mount');
     fireEvent.focus(displayToggle);
     expect(screen.getByRole('tooltip')).toHaveTextContent('Toggle file editing');

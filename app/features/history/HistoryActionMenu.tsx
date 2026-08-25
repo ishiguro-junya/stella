@@ -40,7 +40,11 @@ export interface HistoryActionMenuProps {
   onOpenChange: (open: boolean) => void;
   onTriggerOpen: () => void;
   onAction: (action: HistoryActionKind) => void;
+  checkoutBranches?: readonly string[];
+  onCheckoutBranch?: (branch: string) => void;
 }
+
+const EMPTY_CHECKOUT_BRANCHES: readonly string[] = [];
 
 export function HistoryActionMenu({
   target,
@@ -51,14 +55,22 @@ export function HistoryActionMenu({
   onOpenChange,
   onTriggerOpen,
   onAction,
+  checkoutBranches = EMPTY_CHECKOUT_BRANCHES,
+  onCheckoutBranch,
 }: HistoryActionMenuProps) {
   const { t } = useI18n();
-  const items: RowActionMenuItem<HistoryActionKind>[] = [
+  const items: RowActionMenuItem<HistoryActionKind | `checkout:${string}`>[] = [
     {
       action: 'createBranch',
       label: t('createBranchMenu'),
       icon: <GitBranch aria-hidden="true" focusable="false" size={15} />,
     },
+    ...checkoutBranches.map((branch, index) => ({
+      action: `checkout:${branch}` as const,
+      label: branch,
+      icon: <GitBranch aria-hidden="true" focusable="false" size={15} />,
+      separatorBefore: index === 0,
+    })),
     {
       action: 'createTag',
       label: t('createTagMenu'),
@@ -116,7 +128,21 @@ export function HistoryActionMenu({
       getActionFocusTarget={(trigger) =>
         trigger.closest('.history-commit-item')?.querySelector<HTMLButtonElement>('.commit-row')
       }
-      onAction={onAction}
+      onAction={(action) => {
+        switch (action) {
+          case 'createBranch':
+          case 'createTag':
+          case 'merge':
+          case 'rebase':
+          case 'cherryPick':
+          case 'revert':
+          case 'reset':
+            onAction(action);
+            break;
+          default:
+            onCheckoutBranch?.(action.slice('checkout:'.length));
+        }
+      }}
     />
   );
 }

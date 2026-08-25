@@ -27,8 +27,12 @@ export async function removeFixture(path: string): Promise<void> {
   if (path) await rm(path, { recursive: true, force: true });
 }
 
-export async function runGit(path: string, args: readonly string[]): Promise<string> {
-  const result = await run('/usr/bin/git', ['-C', path, ...args]);
+export async function runGit(
+  path: string,
+  args: readonly string[],
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const result = await run('/usr/bin/git', ['-C', path, ...args], { env: environment });
   return result.stdout;
 }
 

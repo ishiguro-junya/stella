@@ -293,13 +293,19 @@ export function DiffFileList({
       changeListRows(group.entries, group.id, display, collapsedDirectories),
     ]),
   );
-  const orderedEntryKeys = groups.flatMap(
-    (group) =>
+  const visibleEntryKeys = groups.flatMap((group) => {
+    if (
+      splitStageView &&
+      (group.id === 'staged' || group.id === 'worktree') &&
+      collapsedGroups.has(group.id)
+    )
+      return [];
+    return (
       rowsByGroup
         .get(group.id)
-        ?.flatMap((row) => (row.kind === 'file' ? [entryKey(row.entry)] : [])) ?? [],
-  );
-  const allEntryKeys = groups.flatMap((group) => group.entries.map(entryKey));
+        ?.flatMap((row) => (row.kind === 'file' ? [entryKey(row.entry)] : [])) ?? []
+    );
+  });
 
   useEffect(() => {
     if (focusedRepoRef.current === repoId || !selectedKey) return;
@@ -314,12 +320,12 @@ export function DiffFileList({
     let nextSelection: Set<string> | undefined;
     if (event.shiftKey) {
       const anchor = selectionAnchorRef.current ?? (selectedKey || key);
-      const anchorIndex = orderedEntryKeys.indexOf(anchor);
-      const targetIndex = orderedEntryKeys.indexOf(key);
+      const anchorIndex = visibleEntryKeys.indexOf(anchor);
+      const targetIndex = visibleEntryKeys.indexOf(key);
       if (anchorIndex >= 0 && targetIndex >= 0) {
         const [start, end] =
           anchorIndex <= targetIndex ? [anchorIndex, targetIndex] : [targetIndex, anchorIndex];
-        const range = orderedEntryKeys.slice(start, end + 1);
+        const range = visibleEntryKeys.slice(start, end + 1);
         nextSelection = new Set(commandSelection ? [...selectedKeys, ...range] : range);
         updateSelectedKeys(nextSelection);
       }
@@ -355,34 +361,48 @@ export function DiffFileList({
     if (event.target instanceof HTMLInputElement) return;
     if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'a') return;
     event.preventDefault();
-    updateSelectedKeys(new Set(allEntryKeys));
-    const anchor = selectedKey || allEntryKeys[0];
+    updateSelectedKeys(new Set(visibleEntryKeys));
+    const anchor =
+      selectedKey && visibleEntryKeys.includes(selectedKey) ? selectedKey : visibleEntryKeys[0];
     selectionAnchorRef.current = anchor;
     if (!selectedKey && anchor) onSelect(anchor);
   };
   const moveFileSelection = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
     key: string,
-    offset: -1 | 1,
+    offset: -1 | 1 | 'first' | 'last',
   ): void => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     event.currentTarget.closest('.change-groups')?.classList.add('is-keyboard-navigating');
-    const group = groups.find((candidate) =>
-      candidate.entries.some((entry) => entryKey(entry) === key),
-    );
-    const groupEntryKeys = group
-      ? rowsByGroup
-          .get(group.id)
-          ?.flatMap((row) => (row.kind === 'file' ? [entryKey(row.entry)] : []))
-      : undefined;
-    if (!groupEntryKeys) return;
-    const currentIndex = groupEntryKeys.indexOf(key);
+    const currentIndex = visibleEntryKeys.indexOf(key);
     if (currentIndex < 0) return;
     event.preventDefault();
-    const nextIndex = Math.min(Math.max(currentIndex + offset, 0), groupEntryKeys.length - 1);
-    const nextKey = groupEntryKeys[nextIndex];
+    const nextIndex =
+      offset === 'first'
+        ? 0
+        : offset === 'last'
+          ? visibleEntryKeys.length - 1
+          : Math.min(Math.max(currentIndex + offset, 0), visibleEntryKeys.length - 1);
+    const nextKey = visibleEntryKeys[nextIndex];
     if (!nextKey || nextKey === key) return;
-    updateSelectedKeys(new Set([nextKey]));
-    selectionAnchorRef.current = nextKey;
+    if (event.shiftKey) {
+      const anchor =
+        selectionAnchorRef.current && visibleEntryKeys.includes(selectionAnchorRef.current)
+          ? selectionAnchorRef.current
+          : key;
+      const anchorIndex = visibleEntryKeys.indexOf(anchor);
+      updateSelectedKeys(
+        new Set(
+          visibleEntryKeys.slice(
+            Math.min(anchorIndex, nextIndex),
+            Math.max(anchorIndex, nextIndex) + 1,
+          ),
+        ),
+      );
+    } else {
+      updateSelectedKeys(new Set([nextKey]));
+      selectionAnchorRef.current = nextKey;
+    }
     onSelect(nextKey);
     rowRefs.current.get(nextKey)?.focus();
   };
@@ -905,8 +925,11 @@ export function DiffFileList({
                             onDoubleClick={() => startRename(entry)}
                             onContextMenu={(event) => openContextMenu(event, key)}
                             onKeyDown={(event) => {
+                              if (event.metaKey || event.ctrlKey || event.altKey) return;
                               if (event.key === 'ArrowUp') moveFileSelection(event, key, -1);
                               else if (event.key === 'ArrowDown') moveFileSelection(event, key, 1);
+                              else if (event.key === 'Home') moveFileSelection(event, key, 'first');
+                              else if (event.key === 'End') moveFileSelection(event, key, 'last');
                             }}
                           >
                             {rowContent}

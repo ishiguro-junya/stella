@@ -39,6 +39,8 @@ const preferences = readPreferences();
 applyAppearance(preferences.appearance);
 applyTypography(preferences.fontSize, preferences.uiFont, preferences.codeFont);
 applyDocumentLanguage(preferences.language);
-void applyNativeLanguage(preferences.language).catch(() => undefined);
+void applyNativeLanguage(preferences.language, preferences.shortcuts.settings).catch(
+  () => undefined,
+);
 
 createRoot(root).render(<AppRoot />);

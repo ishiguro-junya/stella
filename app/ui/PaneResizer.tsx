@@ -74,6 +74,7 @@ export function PaneResizer({
   };
 
   const resizeWithKeyboard = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const step = valueUnit === 'percent' ? (event.shiftKey ? 10 : 2) : event.shiftKey ? 24 : 8;
     const directionMultiplier = direction === 'growRight' ? 1 : -1;
     const decrement = orientation === 'vertical' ? 'ArrowLeft' : 'ArrowUp';
