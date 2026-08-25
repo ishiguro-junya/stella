@@ -252,7 +252,7 @@ jobs:
           set -euo pipefail
           test -n "$STELLA_RELEASE_TOKEN"
           git add Casks/stella.rb
-          git commit -m "chore(cask): Stella $TAGへ更新"
+          git commit -m "chore(cask): Stella ${TAG}へ更新"
           cask_sha="$(git rev-parse HEAD)"
           git push "https://x-access-token:${STELLA_RELEASE_TOKEN}@github.com/$REPOSITORY.git" HEAD:main
 
