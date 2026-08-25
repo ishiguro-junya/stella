@@ -118,9 +118,7 @@ async function captureTooltip(
     const trigger = document.querySelector<HTMLElement>(
       '.button-tooltip-trigger[aria-label="Fetch"], button[aria-label="Fetch"]',
     );
-    trigger?.focus();
-    // 非表示のネイティブWebViewではfocus()がイベントを発火しないため、同じfocusinを明示的に送る。
-    trigger?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    trigger?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
   });
   await expect($('.app-tooltip')).toBeDisplayed();
   await browser.waitUntil(async () => {
