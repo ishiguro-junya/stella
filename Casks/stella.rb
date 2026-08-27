@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 cask "stella" do
-  version "1.0.0-alpha.15"
-  sha256 "7c8cb8b75c6b6db661eb863a7525e84e138cecb9d5a9af747dadc72e7da717e9"
+  version "1.0.0-alpha.16"
+  sha256 "80048e998cf7348fae11f8ace2604efeef9e0b11a39debdd6c6a1c4d947ad84e"
 
   url "https://github.com/ishiguro-junya/stella/releases/download/v#{version}/Stella_#{version}_arm64.zip",
       verified: "github.com/ishiguro-junya/stella/"
