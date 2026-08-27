@@ -493,6 +493,22 @@ export function TerminalPanel({
                 openTerminalUrl(event, url);
               }),
             );
+            terminal.attachCustomKeyEventHandler((event) => {
+              if (
+                event.type !== 'keydown' ||
+                event.key !== 'Enter' ||
+                !event.shiftKey ||
+                event.isComposing ||
+                event.keyCode === 229 ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.metaKey
+              )
+                return true;
+              event.preventDefault();
+              queueTerminalInput(runtime, '\n');
+              return false;
+            });
             terminal.onData((data) => queueTerminalInput(runtime, data));
             terminal.onTitleChange((title) => {
               if (validTerminalTitle(title)) runtime.oscTitle = title;

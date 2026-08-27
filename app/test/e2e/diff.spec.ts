@@ -2359,6 +2359,89 @@ describe('Diff', () => {
     await expect(reopenedPanel).not.toExist();
   });
 
+  it('sends LF through xterm for Shift+Enter', async () => {
+    await writeExecutableRepositoryFile(
+      repositoryPath,
+      'record-shift-enter.sh',
+      '#!/bin/sh\nstty raw -echo\nprintf ready > shift-enter-ready.txt\n/bin/dd bs=1 count=1 2>/dev/null | /usr/bin/od -An -tu1 | /usr/bin/tr -d " " > shift-enter-byte.txt\nwhile :; do /bin/sleep 1; done\n',
+    );
+    const shellPath = join(repositoryPath, 'record-shift-enter.sh');
+    const readyPath = join(repositoryPath, 'shift-enter-ready.txt');
+    const bytePath = join(repositoryPath, 'shift-enter-byte.txt');
+    await resetApp({ language: 'ja', splitStageView: true });
+    await browser.execute((nextShellPath) => {
+      const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
+      preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
+      localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
+    }, shellPath);
+    await browser.refresh();
+    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
+    await installHeadlessAnimationDriver();
+    await openRepository(repositoryPath);
+
+    try {
+      await browser.keys(['Meta', 'j']);
+      await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+      await browser.execute(() => {
+        const textarea = document.querySelector<HTMLTextAreaElement>(
+          '.terminal-host .xterm-helper-textarea',
+        );
+        textarea?.focus();
+      });
+      await browser.waitUntil(
+        () =>
+          browser.execute(
+            () => document.activeElement?.matches('.terminal-host .xterm-helper-textarea') ?? false,
+          ),
+        { timeout: 20_000, timeoutMsg: 'The terminal input was not focused.' },
+      );
+      await browser.waitUntil(
+        async () =>
+          readFile(readyPath, 'utf8')
+            .then((value) => value === 'ready')
+            .catch(() => false),
+        { timeout: 20_000, timeoutMsg: 'The terminal input recorder was not ready.' },
+      );
+
+      const defaultPrevented = await browser.execute(() => {
+        const textarea = document.querySelector<HTMLTextAreaElement>(
+          '.terminal-host .xterm-helper-textarea',
+        );
+        if (!textarea) throw new Error('The terminal input was not found.');
+        return !textarea.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            bubbles: true,
+            cancelable: true,
+            key: 'Enter',
+            shiftKey: true,
+          }),
+        );
+      });
+      expect(defaultPrevented).toBe(true);
+
+      let receivedByte = '';
+      await browser.waitUntil(
+        async () => {
+          try {
+            receivedByte = (await readFile(bytePath, 'utf8')).trim();
+            return receivedByte !== '';
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 20_000, timeoutMsg: 'Shift+Enter did not reach the terminal process.' },
+      );
+      expect(receivedByte).toBe('10');
+    } finally {
+      const close = $('[data-terminal-close-id]');
+      if (await close.isExisting()) {
+        await close.click();
+        await browser.acceptAlert().catch(() => undefined);
+        await $('.terminal-panel').waitForExist({ reverse: true, timeout: 20_000 });
+      }
+    }
+  });
+
   it('starts the terminal at the fitted viewport size', async () => {
     await writeExecutableRepositoryFile(
       repositoryPath,

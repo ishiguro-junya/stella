@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     }) => void
   >,
   inputHandlers: [] as Array<(data: string) => void>,
+  keyEventHandlers: [] as Array<(event: KeyboardEvent) => boolean>,
   onTerminalConstruct: undefined as (() => void) | undefined,
   invoke: vi.fn<(command: string, arguments_: Record<string, unknown>) => Promise<unknown>>(),
   isTauri: vi.fn<() => boolean>(),
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   titleHandlers: [] as Array<(title: string) => void>,
   terminals: [] as Array<{
     cols: number;
+    attachCustomKeyEventHandler: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
     onData: ReturnType<typeof vi.fn>;
     onRender: ReturnType<typeof vi.fn>;
@@ -97,6 +99,11 @@ vi.mock('@xterm/xterm', () => ({
     }
 
     dispose = vi.fn<() => void>();
+    attachCustomKeyEventHandler = vi.fn<(handler: (event: KeyboardEvent) => boolean) => void>(
+      (handler) => {
+        mocks.keyEventHandlers.push(handler);
+      },
+    );
     focus = vi.fn<() => void>();
     loadAddon = vi.fn<(addon: unknown) => void>();
     onData = vi.fn<(handler: (data: string) => void) => void>((handler) => {
@@ -366,6 +373,7 @@ afterEach(() => {
   mocks.channels.length = 0;
   mocks.dropListeners.length = 0;
   mocks.inputHandlers.length = 0;
+  mocks.keyEventHandlers.length = 0;
   mocks.onTerminalConstruct = undefined;
   mocks.invoke.mockReset();
   mocks.isTauri.mockReset();
@@ -1491,6 +1499,93 @@ describe('TerminalPanel', () => {
         data: [101, 120, 105, 116, 13],
       });
     });
+  });
+
+  it('sends LF to the terminal session for Shift+Enter', async () => {
+    const terminalId = `shift-enter-${crypto.randomUUID()}`;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockImplementation((command) =>
+      Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+    );
+    render(<Harness terminalId={terminalId} />);
+
+    await waitFor(() => expect(mocks.keyEventHandlers).toHaveLength(1));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_start',
+        expect.objectContaining({ terminalId }),
+      ),
+    );
+    const event = new KeyboardEvent('keydown', { cancelable: true, key: 'Enter', shiftKey: true });
+    expect(mocks.keyEventHandlers[0]?.(event)).toBe(false);
+    expect(event.defaultPrevented).toBe(true);
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('terminal_write', {
+        repoId: 'repo',
+        terminalId,
+        sessionId: `${terminalId}-session`,
+        data: [10],
+      }),
+    );
+    expect(
+      mocks.invoke.mock.calls.filter(([command]) => command === 'terminal_write'),
+    ).toHaveLength(1);
+  });
+
+  it('passes non-Shift+Enter and composing key events to xterm', async () => {
+    const terminalId = `other-key-${crypto.randomUUID()}`;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockImplementation((command) =>
+      Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+    );
+    render(<Harness terminalId={terminalId} />);
+
+    await waitFor(() => expect(mocks.keyEventHandlers).toHaveLength(1));
+    const handler = mocks.keyEventHandlers[0];
+    if (!handler) throw new Error('Terminal key event handler was not prepared');
+    const legacyCompositionEvent = new KeyboardEvent('keydown', {
+      cancelable: true,
+      key: 'Enter',
+      shiftKey: true,
+    });
+    Object.defineProperty(legacyCompositionEvent, 'keyCode', { value: 229 });
+    const events = [
+      new KeyboardEvent('keydown', { cancelable: true, key: 'Enter' }),
+      new KeyboardEvent('keyup', { cancelable: true, key: 'Enter', shiftKey: true }),
+      new KeyboardEvent('keypress', { cancelable: true, key: 'Enter', shiftKey: true }),
+      new KeyboardEvent('keydown', {
+        cancelable: true,
+        isComposing: true,
+        key: 'Enter',
+        shiftKey: true,
+      }),
+      legacyCompositionEvent,
+      new KeyboardEvent('keydown', {
+        cancelable: true,
+        ctrlKey: true,
+        key: 'Enter',
+        shiftKey: true,
+      }),
+      new KeyboardEvent('keydown', {
+        altKey: true,
+        cancelable: true,
+        key: 'Enter',
+        shiftKey: true,
+      }),
+      new KeyboardEvent('keydown', {
+        cancelable: true,
+        key: 'Enter',
+        metaKey: true,
+        shiftKey: true,
+      }),
+      new KeyboardEvent('keydown', { cancelable: true, key: 'a', shiftKey: true }),
+    ];
+
+    for (const event of events) {
+      expect(handler(event)).toBe(true);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(mocks.invoke).not.toHaveBeenCalledWith('terminal_write', expect.anything());
   });
 
   it('queues the startup script before terminal input received during startup', async () => {
