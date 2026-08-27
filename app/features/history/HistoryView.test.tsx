@@ -1664,6 +1664,43 @@ diff --git a/second.svg b/second.svg
     expect(screen.getByRole('button', { name: /feat: current/u })).toHaveFocus();
   });
 
+  it('restores the configured prefix when reopening a cancelled Branch form', async () => {
+    const user = userEvent.setup();
+    const currentCommit = commitDetails(undefined);
+    const adapter = adapterWithQuery(
+      vi.fn<WorkspaceAdapter['query']>(async (request) => {
+        if (request.kind === 'commitDetails') {
+          return { kind: 'commitDetails' as const, commit: currentCommit };
+        }
+        if (request.kind === 'branches') return { kind: 'branches' as const, branches: [] };
+        return { kind: 'activity' as const, entries: [] };
+      }),
+    );
+
+    render(
+      <HistoryView
+        repo={repoSnapshot({ history: [currentCommit] })}
+        adapter={adapter}
+        branchNamePrefix="work/"
+        onShowDiff={() => undefined}
+        onAction={async () => undefined}
+        paneWidths={{ left: 240, right: 330 }}
+        onPaneWidthsChange={() => undefined}
+      />,
+    );
+
+    let dialog = await openCommitAction(user, 'Create Branch', 'Create branch');
+    let input = within(dialog).getByRole('textbox', { name: 'Branch name' });
+    expect(input).toHaveValue('work/');
+    await user.type(input, 'history-branch');
+    expect(input).toHaveValue('work/history-branch');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    dialog = await openCommitAction(user, 'Create Branch', 'Create branch');
+    input = within(dialog).getByRole('textbox', { name: 'Branch name' });
+    expect(input).toHaveValue('work/');
+  });
+
   it('keeps the detail action trigger visible at the right edge of the commit title', async () => {
     const adapter = adapterWithQuery(
       vi.fn<WorkspaceAdapter['query']>(async (request) => {

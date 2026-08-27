@@ -84,6 +84,7 @@ export interface HistoryViewProps {
   onError?: ShowWorkspaceError | undefined;
   onShowDiff: () => void;
   onAction: (action: WorkspaceAction) => Promise<void>;
+  branchNamePrefix?: string | undefined;
   diffStyle?: DiffStyle | undefined;
   imagePreviewLayout?: DiffStyle | undefined;
   lineWrapping?: boolean | undefined;
@@ -1045,6 +1046,7 @@ export function HistoryView({
   onError,
   onShowDiff,
   onAction,
+  branchNamePrefix = 'feature/',
   diffStyle = 'unified',
   imagePreviewLayout = 'split',
   lineWrapping = false,
@@ -1835,6 +1837,7 @@ export function HistoryView({
         <HistoryActionDialog
           key={`${actionDialog.kind}:${actionDialog.target.oid}`}
           request={actionDialog}
+          branchNamePrefix={branchNamePrefix}
           disabled={repositoryActionsDisabled}
           disabledReason={operationActionDisabledReason}
           onDismiss={() => setActionDialog(undefined)}

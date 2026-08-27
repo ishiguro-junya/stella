@@ -16,6 +16,7 @@ export interface HistoryActionDialogRequest {
 
 export interface HistoryActionDialogProps {
   request: HistoryActionDialogRequest;
+  branchNamePrefix?: string;
   disabled: boolean;
   disabledReason?: string | undefined;
   onDismiss: () => void;
@@ -34,13 +35,14 @@ const ACTION_TITLE_KEY = {
 
 export function HistoryActionDialog({
   request,
+  branchNamePrefix = 'feature/',
   disabled,
   disabledReason,
   onDismiss,
   onAction,
 }: HistoryActionDialogProps) {
   const { t } = useI18n();
-  const [name, setName] = useState('');
+  const [name, setName] = useState(request.kind === 'createBranch' ? branchNamePrefix : '');
   const [sourceRef, setSourceRef] = useState(request.target.oid);
   const [mainline, setMainline] = useState(1);
   const [resetMode, setResetMode] = useState<'soft' | 'mixed' | 'hard'>('mixed');

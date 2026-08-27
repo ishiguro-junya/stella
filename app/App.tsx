@@ -476,6 +476,7 @@ export function App({
   const [diffFileListDisplay, setDiffFileListDisplay] = useState<DiffFileListDisplay>(
     initialPreferences.diffFileListDisplay,
   );
+  const [branchNamePrefix, setBranchNamePrefix] = useState(initialPreferences.branchNamePrefix);
   const [useConventionalCommits, setUseConventionalCommits] = useState(
     initialPreferences.useConventionalCommits,
   );
@@ -986,6 +987,7 @@ export function App({
     setImagePreviewLayout(DEFAULT_PREFERENCES.imagePreviewLayout);
     setSplitStageView(DEFAULT_PREFERENCES.splitStageView);
     setDiffFileListDisplay(DEFAULT_PREFERENCES.diffFileListDisplay);
+    setBranchNamePrefix(DEFAULT_PREFERENCES.branchNamePrefix);
     setUseConventionalCommits(DEFAULT_PREFERENCES.useConventionalCommits);
     setStickyFileHeaders(DEFAULT_PREFERENCES.stickyFileHeaders);
     setEditorLineWrapping(DEFAULT_PREFERENCES.editorLineWrapping);
@@ -1092,6 +1094,7 @@ export function App({
       imagePreviewLayout,
       splitStageView,
       diffFileListDisplay,
+      branchNamePrefix,
       useConventionalCommits,
       stickyFileHeaders,
       editorLineWrapping,
@@ -1106,6 +1109,7 @@ export function App({
     appearance,
     automaticUpdateChecks,
     diffFileListDisplay,
+    branchNamePrefix,
     codeFont,
     diffStyle,
     imagePreviewLayout,
@@ -2723,6 +2727,7 @@ export function App({
               imagePreviewLayout={imagePreviewLayout}
               splitStageView={splitStageView}
               diffFileListDisplay={diffFileListDisplay}
+              branchNamePrefix={branchNamePrefix}
               repositoryBasePath={repositoryBasePath}
               repositoryAccessNeedsAttention={repositoryAccessNeedsAttention}
               useConventionalCommits={useConventionalCommits}
@@ -2743,6 +2748,7 @@ export function App({
               onImagePreviewLayoutChange={setImagePreviewLayout}
               onSplitStageViewChange={setSplitStageView}
               onDiffFileListDisplayChange={setDiffFileListDisplay}
+              onBranchNamePrefixChange={setBranchNamePrefix}
               onRepositoryBasePathChange={setRepositoryBasePath}
               onChooseRepositoryBasePath={() => settleUiAction(chooseRepositoryBasePath())}
               onOpenFilesAndFoldersSettings={openFilesAndFoldersSettings}
@@ -2941,6 +2947,7 @@ export function App({
                       onError={showError}
                       onShowDiff={() => requestNavigation({ page: 'workspace', view: 'diff' })}
                       onAction={runAction}
+                      branchNamePrefix={branchNamePrefix}
                       diffStyle={diffStyle}
                       imagePreviewLayout={imagePreviewLayout}
                       lineWrapping={editorLineWrapping}
@@ -3342,6 +3349,7 @@ export function App({
             <BranchSwitcherDialog
               repo={branchDialogRepo}
               branches={branchDialog.branches}
+              branchNamePrefix={branchNamePrefix}
               loading={branchDialog.loading}
               busy={busy}
               {...(branchDialog.error ? { error: branchDialog.error } : {})}

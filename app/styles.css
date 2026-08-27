@@ -622,6 +622,10 @@ kbd {
   width: 220px;
   min-width: 0;
 }
+.settings-branch-name-prefix-input {
+  max-width: 560px;
+  min-width: 0;
+}
 .settings-path-control {
   display: grid;
   gap: 6px;

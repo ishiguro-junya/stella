@@ -552,8 +552,10 @@ describe('Repository and Branch navigation', () => {
     await createBranchButton.click();
     const branchDialog = $('[role="dialog"][aria-labelledby="create-branch-title"]');
     await branchDialog.waitForDisplayed();
-    const branchName = 'created-with-changes';
-    await branchDialog.$('input[aria-label="ブランチ名"]').setValue(branchName);
+    const branchName = 'feature/created-with-changes';
+    const branchNameInput = branchDialog.$('input[aria-label="ブランチ名"]');
+    await expect(branchNameInput).toHaveValue('feature/');
+    await branchNameInput.addValue('created-with-changes');
     await branchDialog.$('button=作成').click();
     await browser.waitUntil(
       async () =>

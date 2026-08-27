@@ -15,11 +15,13 @@ const target = {
 function renderDialog(
   request: HistoryActionDialogRequest,
   onAction = vi.fn<(action: WorkspaceAction) => Promise<void>>(async () => undefined),
+  branchNamePrefix = 'feature/',
 ) {
   const onDismiss = vi.fn<() => void>();
   render(
     <HistoryActionDialog
       request={request}
+      branchNamePrefix={branchNamePrefix}
       disabled={false}
       onDismiss={onDismiss}
       onAction={onAction}
@@ -31,23 +33,36 @@ function renderDialog(
 describe('HistoryActionDialog', () => {
   it('creates a Branch from the bound commit after reviewing the focused form', async () => {
     const user = userEvent.setup();
-    const { onAction, onDismiss } = renderDialog({ kind: 'createBranch', target });
+    const { onAction, onDismiss } = renderDialog(
+      { kind: 'createBranch', target },
+      undefined,
+      'work/',
+    );
     const dialog = screen.getByRole('dialog', { name: 'Create branch' });
 
     expect(within(dialog).getByText(target.subject)).toBeVisible();
     expect(within(dialog).getByText(target.shortOid)).toBeVisible();
     const input = within(dialog).getByRole('textbox', { name: 'Branch name' });
+    if (!(input instanceof HTMLInputElement))
+      throw new Error('Branch name input was not rendered.');
     expect(input).toHaveFocus();
+    expect(input).toHaveValue('work/');
+    expect(input.selectionStart).toBe('work/'.length);
     expect(input).not.toHaveAttribute('placeholder');
-    await user.type(input, 'feature/history-menu');
+    await user.type(input, 'history-menu');
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
 
     expect(onAction).toHaveBeenCalledWith({
       kind: 'createBranch',
-      name: 'feature/history-menu',
+      name: 'work/history-menu',
       startOid: target.oid,
     });
     expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it('does not prefill the Tag form with the branch prefix', () => {
+    renderDialog({ kind: 'createTag', target }, undefined, 'work/');
+    expect(screen.getByRole('textbox', { name: 'Tag name' })).toHaveValue('');
   });
 
   it('keeps the local lightweight Tag explanation in the Tag form', async () => {

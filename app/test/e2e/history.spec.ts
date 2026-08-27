@@ -60,7 +60,7 @@ async function runHistoryAction(
   menuLabel: string,
   kind: string,
   actionLabel: string,
-  field?: { label: string; value: string },
+  field?: { label: string; value: string; append?: boolean; initialValue?: string },
 ): Promise<void> {
   await $('button[aria-label="変更履歴"]').click();
   const commit = $(`[data-history-commit-oid="${oid}"]`);
@@ -75,7 +75,12 @@ async function runHistoryAction(
   await menu.$(`button=${menuLabel}`).click();
   const dialog = $(`[role="dialog"][aria-labelledby="history-${kind}-title"]`);
   await expect(dialog).toBeDisplayed();
-  if (field) await dialog.$(`[aria-label="${field.label}"]`).setValue(field.value);
+  if (field) {
+    const input = dialog.$(`[aria-label="${field.label}"]`);
+    if (field.initialValue !== undefined) await expect(input).toHaveValue(field.initialValue);
+    if (field.append) await input.addValue(field.value);
+    else await input.setValue(field.value);
+  }
   const next = dialog.$('button=次へ');
   await next.waitForClickable();
   await next.click();
@@ -1158,17 +1163,19 @@ describe('History', () => {
     await runHistoryAction(baseOid, 'ブランチを作成', 'createBranch', '作成', {
       label: 'ブランチ名',
       value: 'e2e-created-branch',
+      append: true,
+      initialValue: 'feature/',
     });
     await browser.waitUntil(
       async () =>
-        runGit(repositoryPath, ['rev-parse', 'refs/heads/e2e-created-branch']).then(
+        runGit(repositoryPath, ['rev-parse', 'refs/heads/feature/e2e-created-branch']).then(
           (oid) => oid.trim() === baseOid,
           () => false,
         ),
       { timeout: 20_000, timeoutMsg: 'Create Branch did not create the selected ref.' },
     );
     expect(
-      (await runGit(repositoryPath, ['rev-parse', 'refs/heads/e2e-created-branch'])).trim(),
+      (await runGit(repositoryPath, ['rev-parse', 'refs/heads/feature/e2e-created-branch'])).trim(),
     ).toBe(baseOid);
 
     await runHistoryAction(baseOid, 'タグを作成', 'createTag', '作成', {

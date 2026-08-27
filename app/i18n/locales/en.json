@@ -164,6 +164,8 @@
   "editorWrapColumnTitle": "Wrap Length",
   "editorWrapColumnDescription": "When line wrapping is enabled, wrap at the specified length.",
   "ignorePatternsTitle": "Global Ignore List",
+  "branchNamePrefixTitle": "Branch name prefix",
+  "branchNamePrefixDescription": "New branch names start with this value.\nInclude separators such as /.",
   "ignorePatternsDescription": "Enter one pattern per line using .gitignore syntax.\nThis applies to every repository opened in the app without affecting Terminal or other Git clients.\nExisting global Git ignore rules continue to apply.",
   "ignorePatternsChangeFailed": "The global ignore list could not be changed.",
   "toolchainTitle": "Git Toolchain",

@@ -232,6 +232,10 @@ describe('Stella i18n', () => {
     expect(translate('ja', 'toolchainRestartRequired')).toBe(
       '変更を反映するにはアプリを再起動してください。',
     );
+    expect(translate('ja', 'branchNamePrefixTitle')).toBe('ブランチ名のプレフィックス');
+    expect(translate('ja', 'branchNamePrefixDescription')).toBe(
+      '新しいブランチ名の先頭へあらかじめ入力します。\n`/`などの区切り文字も含めて指定します。',
+    );
     expect(translate('ja', 'errorHookFailed')).toBe('Gitフックによって操作が拒否されました。');
   });
 

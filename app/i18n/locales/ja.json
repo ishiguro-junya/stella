@@ -164,6 +164,8 @@
   "editorWrapColumnTitle": "折り返す文字数",
   "editorWrapColumnDescription": "行を折り返す場合、指定した文字数で折り返します。",
   "ignorePatternsTitle": "グローバル無視リスト",
+  "branchNamePrefixTitle": "ブランチ名のプレフィックス",
+  "branchNamePrefixDescription": "新しいブランチ名の先頭へあらかじめ入力します。\n`/`などの区切り文字も含めて指定します。",
   "ignorePatternsDescription": "1行に1つ、.gitignoreと同じ書式で入力します。\nこのアプリで開くすべてのリポジトリに適用し、ターミナルや他のGitクライアントには影響しません。\n既存のGitの共通無視設定も引き続き適用されます。",
   "ignorePatternsChangeFailed": "グローバル無視リストを変更できませんでした。",
   "toolchainTitle": "Gitツールチェーン",

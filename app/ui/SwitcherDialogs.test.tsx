@@ -300,6 +300,7 @@ describe('BranchSwitcherDialog', () => {
       <BranchSwitcherDialog
         repo={repoSnapshot()}
         branches={BRANCHES}
+        branchNamePrefix="work/"
         onDismiss={onDismiss}
         onCheckout={() => undefined}
         onCreate={() => undefined}
@@ -421,6 +422,7 @@ describe('BranchSwitcherDialog', () => {
       <BranchSwitcherDialog
         repo={repoSnapshot()}
         branches={BRANCHES}
+        branchNamePrefix="work/"
         onDismiss={() => undefined}
         onCheckout={onCheckout}
         onCreate={() => undefined}
@@ -586,6 +588,7 @@ describe('BranchSwitcherDialog', () => {
       <BranchSwitcherDialog
         repo={repoSnapshot()}
         branches={BRANCHES}
+        branchNamePrefix="work/"
         onDismiss={() => undefined}
         onCheckout={() => undefined}
         onCreate={onCreate}
@@ -601,25 +604,31 @@ describe('BranchSwitcherDialog', () => {
 
     const creation = screen.getByRole('dialog', { name: 'Create branch' });
     expect(creation).toHaveTextContent('Create a branch from feature/search and switch to it.');
-    const input = within(creation).getByRole('textbox', { name: 'Branch name' });
+    const input = within(creation).getByRole('textbox', {
+      name: 'Branch name',
+    });
+    if (!(input instanceof HTMLInputElement))
+      throw new Error('Branch name input was not rendered.');
     expect(input).toHaveFocus();
+    expect(input).toHaveValue('work/');
+    expect(input.selectionStart).toBe('work/'.length);
     expect(input).not.toHaveAttribute('placeholder');
-    await user.type(input, 'feature/new-flow');
+    await user.type(input, 'new-flow');
     expect(within(creation).getByRole('button', { name: 'Create' })).toBeEnabled();
     await user.keyboard('{Enter}');
 
-    expect(onCreate).toHaveBeenCalledWith('feature/new-flow', 'feature-oid');
+    expect(onCreate).toHaveBeenCalledWith('work/new-flow', 'feature-oid');
 
     await user.click(within(creation).getByRole('button', { name: 'Cancel' }));
     await user.click(screen.getByRole('button', { name: 'More actions for main' }));
     await user.click(screen.getByRole('menuitem', { name: 'Create Branch' }));
     const creationFromMenu = screen.getByRole('dialog', { name: 'Create branch' });
     expect(creationFromMenu).toHaveTextContent('Create a branch from main and switch to it.');
-    await user.type(
-      within(creationFromMenu).getByRole('textbox', { name: 'Branch name' }),
-      'feature/menu',
+    expect(within(creationFromMenu).getByRole('textbox', { name: 'Branch name' })).toHaveValue(
+      'work/',
     );
+    await user.type(within(creationFromMenu).getByRole('textbox', { name: 'Branch name' }), 'menu');
     await user.click(within(creationFromMenu).getByRole('button', { name: 'Create' }));
-    expect(onCreate).toHaveBeenLastCalledWith('feature/menu', 'main-oid');
+    expect(onCreate).toHaveBeenLastCalledWith('work/menu', 'main-oid');
   });
 });

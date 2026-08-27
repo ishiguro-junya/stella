@@ -385,6 +385,28 @@ describe('appearance preferences', () => {
     expect(readPreferences().automaticUpdateChecks).toBe(false);
   });
 
+  it('defaults, restores, and preserves the branch name prefix', () => {
+    expect(DEFAULT_PREFERENCES.branchNamePrefix).toBe('feature/');
+
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({ ...DEFAULT_PREFERENCES, branchNamePrefix: undefined }),
+    );
+    expect(readPreferences().branchNamePrefix).toBe('feature/');
+
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({ ...DEFAULT_PREFERENCES, branchNamePrefix: 123 }),
+    );
+    expect(readPreferences().branchNamePrefix).toBe('feature/');
+
+    writePreferences({ ...DEFAULT_PREFERENCES, branchNamePrefix: '' });
+    expect(readPreferences().branchNamePrefix).toBe('');
+
+    writePreferences({ ...DEFAULT_PREFERENCES, branchNamePrefix: 'work/' });
+    expect(readPreferences().branchNamePrefix).toBe('work/');
+  });
+
   it('defaults Stage display to Hide and round-trips the Show preference', () => {
     expect(DEFAULT_PREFERENCES.splitStageView).toBe(false);
     writePreferences({ ...DEFAULT_PREFERENCES, splitStageView: true });

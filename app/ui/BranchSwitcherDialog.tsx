@@ -12,6 +12,7 @@ import { SwitcherDialog, type SwitcherDialogItem } from './SwitcherDialog';
 export interface BranchSwitcherDialogProps {
   repo: RepoSnapshot;
   branches: readonly BranchSummary[];
+  branchNamePrefix?: string;
   loading?: boolean;
   busy?: boolean;
   error?: string;
@@ -81,6 +82,7 @@ function checkoutDisabledReason(
 export function BranchSwitcherDialog({
   repo,
   branches,
+  branchNamePrefix = 'feature/',
   loading = false,
   busy = false,
   error,
@@ -102,7 +104,7 @@ export function BranchSwitcherDialog({
       ? t('createBranchRequiresCommit')
       : undefined);
   const openCreation = (branch: BranchSummary): void => {
-    setBranchName('');
+    setBranchName(branchNamePrefix);
     setCreatingFrom(branch);
   };
   const items: SwitcherDialogItem[] = selectableBranches.map((branch) => ({

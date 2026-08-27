@@ -316,6 +316,7 @@ describe('App repository attach', () => {
       fontSize: 120,
       automaticUpdateChecks: false,
       diffStyle: 'split',
+      branchNamePrefix: 'work/',
       repositoryBasePath: '/tmp/custom-base',
       registeredRepoPaths: [path],
       lastSelectedRepoPath: path,
@@ -391,6 +392,7 @@ describe('App repository attach', () => {
         fontSize: DEFAULT_PREFERENCES.fontSize,
         automaticUpdateChecks: DEFAULT_PREFERENCES.automaticUpdateChecks,
         diffStyle: DEFAULT_PREFERENCES.diffStyle,
+        branchNamePrefix: DEFAULT_PREFERENCES.branchNamePrefix,
         registeredRepoPaths: [path],
         lastSelectedRepoPath: path,
         repositoryNames: { [path]: 'Kept repository' },
@@ -2908,6 +2910,7 @@ describe('App repository attach', () => {
 
   it('loads local branches, checks out a selection, and creates the next branch directly', async () => {
     const user = userEvent.setup();
+    writePreferences({ ...DEFAULT_PREFERENCES, branchNamePrefix: 'work/' });
     const repo = repoSnapshot({
       branch: {
         name: 'main',
@@ -2927,7 +2930,7 @@ describe('App repository attach', () => {
       generation: 3,
       eventSeq: 3,
       branch: {
-        name: 'feature/new-flow',
+        name: 'work/new-flow',
         oid: 'feature-oid',
         detached: false,
         ahead: 0,
@@ -3025,17 +3028,16 @@ describe('App repository attach', () => {
     await user.click(within(reopened).getByRole('option', { name: 'feature' }));
     await user.click(within(reopened).getByRole('button', { name: 'Create branch' }));
     const createDialog = screen.getByRole('dialog', { name: 'Create branch' });
-    await user.type(
-      within(createDialog).getByRole('textbox', { name: 'Branch name' }),
-      'feature/new-flow',
-    );
+    const branchNameInput = within(createDialog).getByRole('textbox', { name: 'Branch name' });
+    expect(branchNameInput).toHaveValue('work/');
+    await user.type(branchNameInput, 'new-flow');
     await user.click(within(createDialog).getByRole('button', { name: 'Create' }));
     await waitFor(() =>
       expect(preview).toHaveBeenCalledWith({
         repoId: repo.repoId,
         action: {
           kind: 'createBranch',
-          name: 'feature/new-flow',
+          name: 'work/new-flow',
           startOid: 'feature-oid',
           checkout: true,
         },
@@ -3046,19 +3048,20 @@ describe('App repository attach', () => {
       repoId: repo.repoId,
       action: {
         kind: 'createBranch',
-        name: 'feature/new-flow',
+        name: 'work/new-flow',
         startOid: 'feature-oid',
         checkout: true,
       },
       preview: branchPreview,
     });
     expect(
-      await screen.findByRole('button', { name: /Current branch feature\/new-flow/u }),
+      await screen.findByRole('button', { name: /Current branch work\/new-flow/u }),
     ).toBeVisible();
   });
 
   it('requires preview when creating a branch from History', async () => {
     const user = userEvent.setup();
+    writePreferences({ ...DEFAULT_PREFERENCES, branchNamePrefix: 'history/' });
     const historyCommit: RepoSnapshot['history'][number] = {
       oid: '0123456789abcdef0123456789abcdef01234567',
       shortOid: '0123456',
@@ -3114,10 +3117,11 @@ describe('App repository attach', () => {
     );
     await user.click(screen.getByRole('menuitem', { name: 'Create Branch' }));
     const historyDialog = screen.getByRole('dialog', { name: 'Create branch' });
-    await user.type(
-      within(historyDialog).getByRole('textbox', { name: 'Branch name' }),
-      'feature/history-preview',
-    );
+    const historyBranchNameInput = within(historyDialog).getByRole('textbox', {
+      name: 'Branch name',
+    });
+    expect(historyBranchNameInput).toHaveValue('history/');
+    await user.type(historyBranchNameInput, 'preview');
     await user.click(within(historyDialog).getByRole('button', { name: 'Next' }));
 
     await waitFor(() =>
@@ -3125,7 +3129,7 @@ describe('App repository attach', () => {
         repoId: repo.repoId,
         action: {
           kind: 'createBranch',
-          name: 'feature/history-preview',
+          name: 'history/preview',
           startOid: historyCommit.oid,
         },
       }),

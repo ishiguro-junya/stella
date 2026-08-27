@@ -472,6 +472,21 @@ read -r _ || exit 0
     });
   });
 
+  it('Git設定のブランチ名プレフィックスを視覚確認用に撮影する', async function () {
+    await withVisualRepository(async (_repository, appearance) => {
+      await $('.titlebar-actions button:last-child').click();
+      await $('button[data-settings-category="git"]').click();
+      const branchNamePrefix = $('input[name="branch-name-prefix"]');
+      await expect(branchNamePrefix).toHaveValue('feature/');
+      await debugAt(`settings-git-branch-name-prefix-${appearance}`);
+      await saveScreenshot(
+        visualQaDirectory,
+        appearance,
+        join('settings', 'git', 'branch-name-prefix.png'),
+      );
+    });
+  });
+
   it('活動を視覚確認用に撮影する', async function () {
     await withVisualRepository(async ({ currentPath }, appearance) => {
       // 基底フィクスチャの日付に時計を固定し、撮影時刻による画像差分を防ぐ。

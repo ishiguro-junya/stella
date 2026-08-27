@@ -85,6 +85,7 @@ export interface SettingsViewProps {
   imagePreviewLayout: DiffStyle;
   splitStageView: boolean;
   diffFileListDisplay: DiffFileListDisplay;
+  branchNamePrefix: string;
   repositoryBasePath: string;
   repositoryAccessNeedsAttention: boolean;
   useConventionalCommits: boolean;
@@ -105,6 +106,7 @@ export interface SettingsViewProps {
   onImagePreviewLayoutChange: (style: DiffStyle) => void;
   onSplitStageViewChange: (split: boolean) => void;
   onDiffFileListDisplayChange: (display: DiffFileListDisplay) => void;
+  onBranchNamePrefixChange: (prefix: string) => void;
   onRepositoryBasePathChange: (path: string) => void;
   onChooseRepositoryBasePath: () => void;
   onOpenFilesAndFoldersSettings: () => void;
@@ -161,6 +163,7 @@ export function SettingsView({
   imagePreviewLayout,
   splitStageView,
   diffFileListDisplay,
+  branchNamePrefix,
   repositoryBasePath,
   repositoryAccessNeedsAttention,
   useConventionalCommits,
@@ -181,6 +184,7 @@ export function SettingsView({
   onImagePreviewLayoutChange,
   onSplitStageViewChange,
   onDiffFileListDisplayChange,
+  onBranchNamePrefixChange,
   onRepositoryBasePathChange,
   onChooseRepositoryBasePath,
   onOpenFilesAndFoldersSettings,
@@ -1001,6 +1005,26 @@ export function SettingsView({
               {t('settingsCategoryGit')}
             </h2>
             <div className="settings-panel">
+              <section
+                className="settings-row settings-wide-row"
+                aria-labelledby="branch-name-prefix-title"
+              >
+                <div className="settings-row-copy">
+                  <h3 id="branch-name-prefix-title">{t('branchNamePrefixTitle')}</h3>
+                  <p id="branch-name-prefix-description">{t('branchNamePrefixDescription')}</p>
+                </div>
+                <Input
+                  className="settings-branch-name-prefix-input"
+                  name="branch-name-prefix"
+                  value={branchNamePrefix}
+                  aria-labelledby="branch-name-prefix-title"
+                  aria-describedby="branch-name-prefix-description"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  onChange={(event) => onBranchNamePrefixChange(event.currentTarget.value)}
+                />
+              </section>
               <section
                 className="settings-row settings-wide-row settings-ignore-patterns-row"
                 aria-labelledby="ignore-patterns-title"

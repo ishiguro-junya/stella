@@ -82,6 +82,7 @@ export interface StellaPreferences {
   imagePreviewLayout: DiffStyle;
   splitStageView: boolean;
   diffFileListDisplay: DiffFileListDisplay;
+  branchNamePrefix: string;
   useConventionalCommits: boolean;
   stickyFileHeaders: boolean;
   editorLineWrapping: boolean;
@@ -110,6 +111,7 @@ export const DEFAULT_PREFERENCES: StellaPreferences = {
   imagePreviewLayout: 'split',
   splitStageView: false,
   diffFileListDisplay: 'nameAndPath',
+  branchNamePrefix: 'feature/',
   useConventionalCommits: false,
   stickyFileHeaders: false,
   editorLineWrapping: false,
@@ -391,6 +393,10 @@ export function readPreferences(): StellaPreferences {
       diffFileListDisplay: isDiffFileListDisplay(value.diffFileListDisplay)
         ? value.diffFileListDisplay
         : DEFAULT_PREFERENCES.diffFileListDisplay,
+      branchNamePrefix:
+        typeof value.branchNamePrefix === 'string'
+          ? value.branchNamePrefix
+          : DEFAULT_PREFERENCES.branchNamePrefix,
       useConventionalCommits:
         typeof value.useConventionalCommits === 'boolean'
           ? value.useConventionalCommits

@@ -20,6 +20,7 @@ describe('SettingsView', () => {
       onImagePreviewLayoutChange: vi.fn<SettingsViewProps['onImagePreviewLayoutChange']>(),
       onSplitStageViewChange: vi.fn<SettingsViewProps['onSplitStageViewChange']>(),
       onDiffFileListDisplayChange: vi.fn<SettingsViewProps['onDiffFileListDisplayChange']>(),
+      onBranchNamePrefixChange: vi.fn<SettingsViewProps['onBranchNamePrefixChange']>(),
       onUseConventionalCommitsChange: vi.fn<SettingsViewProps['onUseConventionalCommitsChange']>(),
       onStickyFileHeadersChange: vi.fn<SettingsViewProps['onStickyFileHeadersChange']>(),
       onEditorLineWrappingChange: vi.fn<SettingsViewProps['onEditorLineWrappingChange']>(),
@@ -45,6 +46,7 @@ describe('SettingsView', () => {
       imagePreviewLayout: 'split',
       splitStageView: true,
       diffFileListDisplay: 'nameAndPath',
+      branchNamePrefix: 'feature/',
       useConventionalCommits: false,
       stickyFileHeaders: false,
       editorLineWrapping: false,
@@ -452,7 +454,17 @@ describe('SettingsView', () => {
     await user.click(gitButton);
     expect(
       screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
-    ).toEqual(['Global Ignore List', 'Git Toolchain']);
+    ).toEqual(['Branch name prefix', 'Global Ignore List', 'Git Toolchain']);
+    const branchNamePrefix = screen.getByRole('textbox', { name: 'Branch name prefix' });
+    expect(branchNamePrefix).toHaveValue('feature/');
+    expect(branchNamePrefix).toHaveAttribute('aria-describedby', 'branch-name-prefix-description');
+    expect(branchNamePrefix.closest('.settings-wide-row')).not.toBeNull();
+    expect(
+      screen.getByText('New branch names start with this value. Include separators such as /.'),
+    ).toBeVisible();
+    await user.clear(branchNamePrefix);
+    fireEvent.change(branchNamePrefix, { target: { value: 'work/' } });
+    expect(handlers.onBranchNamePrefixChange).toHaveBeenLastCalledWith('work/');
     const ignorePatterns = screen.getByRole('textbox', { name: 'Global Ignore List' });
     expect(ignorePatterns).toHaveValue('.DS_Store\n._*\nThumbs.db\n[Dd]esktop.ini');
     await user.click(ignorePatterns);

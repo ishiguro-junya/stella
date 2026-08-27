@@ -444,6 +444,12 @@ describe('settings control widths', () => {
 
   it('keeps the Git toolchain select at the standard settings width', () => {
     expect(styles).toMatch(/\.settings-select\s*\{[^}]*width:\s*220px;/u);
+    expect(styles).not.toMatch(
+      /\.settings-number-input,[^}]*\.settings-branch-name-prefix-input\s*\{/u,
+    );
+    expect(styles).toMatch(
+      /\.settings-branch-name-prefix-input\s*\{[^}]*max-width:\s*560px;[^}]*min-width:\s*0;/u,
+    );
     expect(styles).not.toMatch(/\.settings-wide-row \.settings-select/u);
   });
 

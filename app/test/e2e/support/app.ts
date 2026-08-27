@@ -28,6 +28,7 @@ interface ResetAppOptions {
   stickyFileHeaders?: boolean;
   editorLineWrapping?: boolean;
   editorWrapColumn?: number;
+  branchNamePrefix?: string;
   registeredRepoPaths?: string[];
 }
 
@@ -79,6 +80,7 @@ export async function resetApp(options: ResetAppOptions = {}): Promise<void> {
     stickyFileHeaders: options.stickyFileHeaders ?? false,
     editorLineWrapping: options.editorLineWrapping ?? false,
     editorWrapColumn: options.editorWrapColumn ?? 120,
+    branchNamePrefix: options.branchNamePrefix ?? 'feature/',
     registeredRepoPaths: options.registeredRepoPaths ?? [],
     repositoryNames: {},
     paneWidths: {

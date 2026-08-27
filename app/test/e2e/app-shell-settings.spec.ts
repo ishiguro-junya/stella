@@ -640,6 +640,16 @@ describe('App shell and Settings', () => {
     );
 
     await openSettingsCategory('git');
+    const branchNamePrefix = $('input[name="branch-name-prefix"]');
+    await expect(branchNamePrefix).toHaveValue('feature/');
+    await branchNamePrefix.setValue('work/');
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(
+          () => JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}').branchNamePrefix,
+        )) === 'work/',
+      { timeoutMsg: 'The branch name prefix was not saved.' },
+    );
     const toolchain = $('section[aria-labelledby="toolchain-title"]');
     await expect(toolchain).toBeDisplayed();
     await browser.waitUntil(
