@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 const PREVIEW_TTL: Duration = Duration::from_secs(60);
 const MAX_PREVIEW_RECORDS: usize = 256;
-const DIFF_LIMIT: usize = 5 * 1024 * 1024;
+const DIFF_LIMIT: usize = 16 * 1024 * 1024;
 const HISTORY_PAGE_LIMIT: u32 = 2_000;
 const COMMIT_ACTIVITY_SCAN_LIMIT: u32 = 100_000;
 const MAX_COMMIT_ACTIVITY_BUCKETS: usize = 365;
@@ -609,12 +609,11 @@ impl Workspace {
                 let material = self.diff_material(&repo, &snapshot, target, &paths, None)?;
                 let revision = hash(&material.bytes);
                 let truncated = material.truncated || material.bytes.len() > DIFF_LIMIT;
-                let bytes = if truncated {
-                    &material.bytes[..material.bytes.len().min(DIFF_LIMIT)]
+                let patch = if truncated {
+                    String::new()
                 } else {
-                    &material.bytes
+                    String::from_utf8_lossy(&material.bytes).into_owned()
                 };
-                let patch = String::from_utf8_lossy(bytes).into_owned();
                 Ok(QueryOutcome::Diff(DiffResult {
                     patch,
                     diff_revision: revision,
@@ -1019,7 +1018,10 @@ impl Workspace {
                 }
                 let material =
                     self.diff_material(&repo, &snapshot, diff_target, &diff_paths, None)?;
-                if material.bytes.is_empty() || hash(&material.bytes) != diff_id {
+                if material.truncated
+                    || material.bytes.is_empty()
+                    || hash(&material.bytes) != diff_id
+                {
                     return Err(stale_image_error());
                 }
                 ensure_image_target_in_patch(&material.bytes, &path, previous_path.as_deref())?;
@@ -3954,12 +3956,24 @@ impl Workspace {
             (Vec::new(), false)
         };
         truncated |= bytes.len() > DIFF_LIMIT;
+        bytes.truncate(DIFF_LIMIT);
         for path in untracked {
-            if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-                bytes.push(b'\n');
+            if truncated {
+                break;
+            }
+            if bytes.len() == DIFF_LIMIT {
+                truncated = true;
+                break;
             }
             let patch = self.untracked_diff(repo, &path, control)?;
-            truncated |= patch.truncated;
+            let separator = usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
+            if patch.truncated || patch.bytes.len() > DIFF_LIMIT - bytes.len() - separator {
+                truncated = true;
+                break;
+            }
+            if separator == 1 {
+                bytes.push(b'\n');
+            }
             bytes.extend_from_slice(&patch.bytes);
         }
         Ok(DiffMaterial { bytes, truncated })
@@ -8153,7 +8167,87 @@ mod tests {
         assert!(!binary.truncated);
         let large = diff_for_path(&workspace, &attached.repo_id, "large.txt");
         assert!(large.truncated);
-        assert!(large.patch.contains("content omitted"));
+        assert!(large.patch.is_empty());
+    }
+
+    #[test]
+    fn untracked_diffs_stop_after_the_aggregate_limit() {
+        let fixture = GitFixture::new();
+        fixture.write("tracked.txt", "base\n");
+        fixture.git(&["add", "--", "tracked.txt"]);
+        fixture.git(&["commit", "-m", "feat: base"]);
+        for path in ["a-first.txt", "b-second.txt", "z-later.txt"] {
+            fs::write(fixture.repo.join(path), vec![b'x'; 9 * 1024 * 1024]).unwrap();
+        }
+
+        let workspace = fixture.workspace();
+        let attached = workspace
+            .attach(
+                OpenRequest::Open {
+                    path: fixture.repo_string(),
+                },
+                None,
+            )
+            .unwrap();
+        let repo = workspace.repo(&attached.repo_id).unwrap();
+        let snapshot = workspace.snapshot(&repo).unwrap();
+        fs::remove_file(fixture.repo.join("z-later.txt")).unwrap();
+
+        let material = workspace
+            .diff_material(&repo, &snapshot, DiffTarget::Unstaged, &[], None)
+            .unwrap();
+
+        assert!(material.truncated);
+        assert!(material.bytes.len() <= DIFF_LIMIT);
+    }
+
+    #[test]
+    fn untracked_diffs_mark_an_exact_aggregate_limit_as_truncated_when_files_remain() {
+        let fixture = GitFixture::new();
+        fixture.write("tracked.txt", "base\n");
+        fixture.git(&["add", "--", "tracked.txt"]);
+        fixture.git(&["commit", "-m", "feat: base"]);
+
+        let workspace = fixture.workspace();
+        let attached = workspace
+            .attach(
+                OpenRequest::Open {
+                    path: fixture.repo_string(),
+                },
+                None,
+            )
+            .unwrap();
+        let repo = workspace.repo(&attached.repo_id).unwrap();
+        fs::write(fixture.repo.join("a-exact.txt"), b"x").unwrap();
+        let overhead = workspace
+            .untracked_diff(&repo, "a-exact.txt", None)
+            .unwrap()
+            .bytes
+            .len()
+            - 1;
+        fs::write(
+            fixture.repo.join("a-exact.txt"),
+            vec![b'x'; DIFF_LIMIT - overhead],
+        )
+        .unwrap();
+        assert_eq!(
+            workspace
+                .untracked_diff(&repo, "a-exact.txt", None)
+                .unwrap()
+                .bytes
+                .len(),
+            DIFF_LIMIT
+        );
+        fs::write(fixture.repo.join("z-later.txt"), b"later").unwrap();
+        let snapshot = workspace.snapshot(&repo).unwrap();
+        fs::remove_file(fixture.repo.join("z-later.txt")).unwrap();
+
+        let material = workspace
+            .diff_material(&repo, &snapshot, DiffTarget::Unstaged, &[], None)
+            .unwrap();
+
+        assert!(material.truncated);
+        assert_eq!(material.bytes.len(), DIFF_LIMIT);
     }
 
     #[test]
@@ -12352,6 +12446,36 @@ exec /usr/bin/git "$@"
     }
 
     #[test]
+    fn commit_details_keep_a_patch_between_the_old_and_new_limits() {
+        let fixture = GitFixture::new();
+        fixture.write("large.txt", &format!("{}\n", "x".repeat(6 * 1024 * 1024)));
+        fixture.git(&["add", "--", "large.txt"]);
+        fixture.git(&["commit", "-m", "feat: display larger history patch"]);
+        let workspace = fixture.workspace();
+        let attached = workspace
+            .attach(
+                OpenRequest::Open {
+                    path: fixture.repo_string(),
+                },
+                None,
+            )
+            .unwrap();
+        let details = match workspace
+            .query(QueryRequest {
+                repo_id: attached.repo_id,
+                query: Query::CommitDetails { oid: "HEAD".into() },
+            })
+            .unwrap()
+        {
+            QueryOutcome::CommitDetails(details) => details,
+            value => panic!("unexpected query outcome: {value:?}"),
+        };
+        assert!(!details.truncated);
+        assert!(details.files.is_none());
+        assert!(details.patch.contains("large.txt"));
+    }
+
+    #[test]
     fn commit_file_diff_uses_the_selected_path_and_hides_an_oversized_body() {
         let fixture = GitFixture::new();
         fixture.write("small.txt", "small\n");
@@ -14282,6 +14406,51 @@ exec /usr/bin/git "$@"
     }
 
     #[test]
+    fn image_bytes_rejects_truncated_worktree_diff_ids() {
+        let fixture = GitFixture::new();
+        fs::write(fixture.repo.join("image.bin"), b"\0base-image").unwrap();
+        fixture.git(&["add", "--", "image.bin"]);
+        fixture.git(&["commit", "-m", "test: base image"]);
+
+        let mut state = 0x4d59_5df4_u32;
+        let image = (0..DIFF_LIMIT * 4 / 5)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 24) as u8
+            })
+            .collect::<Vec<_>>();
+        fs::write(fixture.repo.join("image.bin"), &image).unwrap();
+
+        let workspace = fixture.workspace();
+        let attached = workspace
+            .attach(
+                OpenRequest::Open {
+                    path: fixture.repo_string(),
+                },
+                None,
+            )
+            .unwrap();
+        let diff = diff_for_path(&workspace, &attached.repo_id, "image.bin");
+        assert!(diff.truncated);
+        assert!(diff.patch.is_empty());
+
+        let error = workspace
+            .image_bytes(ImageBytesRequest {
+                repo_id: attached.repo_id,
+                target: ImageBytesTarget::WorkingTree {
+                    path: "image.bin".into(),
+                    previous_path: None,
+                    area: ImageChangeArea::Unstaged,
+                    generation: diff.repo_generation,
+                    diff_id: diff.diff_revision,
+                },
+                side: ImageDiffSide::After,
+            })
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::StaleGeneration);
+    }
+
+    #[test]
     fn image_bytes_uses_only_the_requested_commit_patch_scope() {
         let fixture = GitFixture::new();
         let base = b"\0base-image";
@@ -14553,7 +14722,7 @@ exec /usr/bin/git "$@"
                 side: ImageDiffSide::After,
             })
             .unwrap_err();
-        assert_eq!(large_error.code, ErrorCode::InvalidRequest);
+        assert_eq!(large_error.code, ErrorCode::StaleGeneration);
 
         let path_error = workspace
             .image_bytes(ImageBytesRequest {

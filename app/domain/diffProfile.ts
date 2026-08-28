@@ -2,7 +2,7 @@ import { parsePatchFiles } from '@pierre/diffs';
 
 import type { ImageChangeKind, ImageDiffCandidate } from './workspace';
 
-const STANDARD_BYTES = 1024 * 1024;
+const STANDARD_BYTES = 4 * 1024 * 1024;
 const STANDARD_LINES = 20_000;
 const PERFORMANCE_MAX_LINE_BYTES = 256 * 1024;
 const BINARY_PATCH_PATTERN = /(?:^|\n)(?:GIT binary patch|Binary files .+ differ)(?:\n|$)/u;

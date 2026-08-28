@@ -145,7 +145,7 @@ abc`;
 
   it('keeps the byte soft limit inclusive', () => {
     const line = 'x'.repeat(256 * 1024 - 1);
-    const atLimit = `${[line, line, line, line].join('\n')}\n`;
+    const atLimit = `${Array.from({ length: 16 }, () => line).join('\n')}\n`;
 
     expect(profileDiffPatch(atLimit).softLimitExceeded).toBe(false);
     expect(profileDiffPatch(`${atLimit}x`).softLimitExceeded).toBe(true);
@@ -194,19 +194,11 @@ abc`;
     const profileAtLineLimit = profileDiffPatch('x'.repeat(256 * 1024));
 
     expect(
-      diffPatchProfilesExceedSoftLimit([
-        profileAtLineLimit,
-        profileAtLineLimit,
-        profileAtLineLimit,
-        profileAtLineLimit,
-      ]),
+      diffPatchProfilesExceedSoftLimit(Array.from({ length: 16 }, () => profileAtLineLimit)),
     ).toBe(false);
     expect(
       diffPatchProfilesExceedSoftLimit([
-        profileAtLineLimit,
-        profileAtLineLimit,
-        profileAtLineLimit,
-        profileAtLineLimit,
+        ...Array.from({ length: 16 }, () => profileAtLineLimit),
         profileDiffPatch('x'),
       ]),
     ).toBe(true);

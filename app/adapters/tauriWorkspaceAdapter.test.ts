@@ -611,7 +611,7 @@ describe('tauriWorkspaceAdapter', () => {
         return {
           kind: 'diff',
           data: {
-            patch: 'diff --git a/large.ts b/large.ts\n',
+            patch: '',
             diffRevision: 'truncated-revision',
             repoGeneration: 1,
             truncated: true,
@@ -634,6 +634,7 @@ describe('tauriWorkspaceAdapter', () => {
       kind: 'diff',
       diff: expect.objectContaining({
         diffId: 'truncated-revision',
+        patch: '',
         truncated: true,
         tooLarge: true,
       }),

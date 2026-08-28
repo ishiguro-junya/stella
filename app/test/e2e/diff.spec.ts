@@ -2957,7 +2957,7 @@ describe('Diff', () => {
     await expect(softToggle).toHaveAttribute('aria-expanded', 'true');
     await $('.diff-surface').waitForDisplayed({ timeout: 20_000 });
 
-    await writeRepositoryFile(repositoryPath, 'hard-limit.txt', 'x'.repeat(5 * 1024 * 1024 + 1));
+    await writeRepositoryFile(repositoryPath, 'hard-limit.txt', 'x'.repeat(16 * 1024 * 1024 + 1));
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
     await $('input[aria-label="ステージ hard-limit.txt"]').waitForExist({ timeout: 20_000 });
     await browser.execute(() => {

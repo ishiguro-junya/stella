@@ -536,7 +536,7 @@ describe('History', () => {
     await writeRepositoryFile(
       repositoryPath,
       'history-fallback-large.txt',
-      `${'x'.repeat(5 * 1024 * 1024 + 1)}\n`,
+      `${'x'.repeat(16 * 1024 * 1024 + 1)}\n`,
     );
     await runGit(repositoryPath, [
       'add',
