@@ -69,6 +69,16 @@ run = [
   "mise run lint:docs",
 ]
 
+[tasks."review:preflight"]
+description = "レビュー前に書式、型、TOMLを検査する"
+run = [
+  "pnpm exec oxfmt --check .",
+  "mise run typecheck",
+  "cargo fmt --all --check",
+  "taplo fmt --check",
+  "taplo check",
+]
+
 [tasks.format]
 description = "フロントエンド、Rust、TOML、Markdownを整形する"
 run = [ "pnpm exec oxfmt .", "cargo fmt --all", "taplo fmt", "pnpm exec markdownlint-cli2 --fix" ]
@@ -126,17 +136,13 @@ description = "全てのテストを実行する"
 usage = '''
 flag "--smoke" help="ネイティブテストを主要経路に限定する"
 '''
-run = [
-  "mise run test:unit",
-  "mise run test:integration",
-  '''set -eu
+run = [ "mise run test:unit", "mise run test:integration", '''set -eu
   smoke_arg=
   if [ "${usage_smoke:-false}" = "true" ]; then
     smoke_arg=--smoke
   fi
   mise run test:e2e $smoke_arg
-  STELLA_TEST_APP_BINARY='./target/release/Stella (E2E)' mise run test:visual-regression $smoke_arg''',
-]
+  mise run test:visual-regression $smoke_arg''' ]
 
 [tasks."test:unit"]
 description = "単体テストを実行する"

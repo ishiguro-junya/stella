@@ -37,7 +37,7 @@ Only after confirming the intended difference, update baselines through an autho
 
 Do not edit product code or documentation.  
 Write only existing test-generated artifacts and evidence under the designated `tmp/` directory.  
-If given `tmp/sdd/<task>/context.md`, leave it unchanged and return results to the parent agent.  
+If given `tmp/sdd/<task>/state.md`, leave it unchanged and return results to the parent agent.  
 
 ## Output
 

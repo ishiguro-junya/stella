@@ -1,5 +1,5 @@
 name = "reviewer"
-description = "Audit app diffs, related paths, evidence, and documentation for a final verdict."
+description = "Reconcile acceptance criteria, evidence, and documentation for a final verdict."
 model_provider = "openai"
 model = "gpt-5.6-terra"
 model_reasoning_effort = "xhigh"

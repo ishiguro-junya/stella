@@ -15,6 +15,7 @@ Load [design](../../references/specifications/design.md), [architecture](../../r
 
 Use [debugger](../../references/roles/debugger.md) only while the cause is unknown.  
 Trace callers and sibling paths to establish the root cause, impact, and regression test.  
+When the debugger is used, do not start a repair until its handoff is `READY_FOR_FIX`; continue diagnosis on `DIAGNOSIS_REQUIRED`.  
 For asynchronous or concurrent behavior, require the state-boundary inventory defined by [developer](../../references/roles/developer.md) before editing.  
 If resolution requires new behavior or a product decision, stop before editing and return the decision to the user.  
 
@@ -22,10 +23,11 @@ If resolution requires new behavior or a product decision, stop before editing a
 
 Have [developer](../../references/roles/developer.md) confirm a failing regression test, apply the minimum shared-boundary fix, and synchronize affected documentation.  
 Use [tester](../../references/roles/tester.md) only when manual, native, or visual validation is required.  
-Follow the preliminary review, final validation, and final review sequence in [review](../../references/workflows/review.md).  
+Follow the `$code-review` loop, final validation, and final reconciliation sequence in [review](../../references/workflows/review.md).  
 Use the same review workflow's handoff procedure when the task crosses the documented role, task, or worktree boundary.  
 Keep every validation headless unless the user explicitly authorizes showing a window in the current task; an implementation request, progress update, tool approval, or authorization from another task is not consent.  
 Before any development or test app launch, follow the single-instance, ownership, and cleanup rules in [testing](../../references/workflows/testing.md).  
+After context compaction or resumption, reread this skill and [testing](../../references/workflows/testing.md) before launching an app.  
 The single-instance check excludes product and distribution builds of Stella.  
 Never finish while a development or test app started by the current task is still running; return `BLOCKED` if its launcher or child app cannot be stopped and confirmed absent.  
 

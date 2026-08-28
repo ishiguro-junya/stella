@@ -19,7 +19,7 @@ Inspect relevant code, callers, existing tests, and documentation.
 Choose the smallest scope supported by existing implementation, platform or standard-library features, and installed dependencies.  
 Never infer user decisions that change meaning.  
 Do not edit product code or documentation.  
-If given `tmp/sdd/<task>/context.md`, leave it unchanged and return results to the parent agent.  
+If given `tmp/sdd/<task>/state.md`, leave it unchanged and return results to the parent agent.  
 
 Number acceptance criteria from `AC-01` and state each as an externally observable result.  
 For every criterion, assign automated tests, manual checks, and documentation evidence plus one evidence owner.  

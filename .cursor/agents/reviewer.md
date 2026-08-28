@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Audit app diffs, related paths, evidence, and documentation for a final verdict.
+description: Reconcile acceptance criteria, evidence, and documentation for a final verdict.
 model: gpt-5.6-terra[reasoning=xhigh]
 readonly: true
 ---
