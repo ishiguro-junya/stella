@@ -232,6 +232,28 @@ describe('appearance preferences', () => {
     expect(readPreferences().terminal.display).toBe('single');
   });
 
+  it('defaults missing or invalid terminal positions to bottom and preserves right', () => {
+    expect(DEFAULT_PREFERENCES.terminal.position).toBe('bottom');
+
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({ ...DEFAULT_PREFERENCES, terminal: { shell: '' } }),
+    );
+    expect(readPreferences().terminal.position).toBe('bottom');
+
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({ ...DEFAULT_PREFERENCES, terminal: { position: 'left' } }),
+    );
+    expect(readPreferences().terminal.position).toBe('bottom');
+
+    writePreferences({
+      ...DEFAULT_PREFERENCES,
+      terminal: { ...DEFAULT_PREFERENCES.terminal, position: 'right' },
+    });
+    expect(readPreferences().terminal.position).toBe('right');
+  });
+
   it('drops legacy terminal names and ordinals when restoring and saving', () => {
     localStorage.setItem(
       'stella.preferences.v1',

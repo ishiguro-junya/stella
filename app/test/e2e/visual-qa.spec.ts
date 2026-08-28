@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import {
   SCREENSHOT_APPEARANCES,
+  compareScreenshotPixels,
   debugAt,
   dispatchDoubleClick,
   openRepository,
@@ -13,6 +14,7 @@ import {
   saveScreenshot,
   selectSetting,
   setLogicalWindowSize,
+  type ScreenshotCrop,
   type ScreenshotAppearance,
 } from './support/app.js';
 import {
@@ -29,6 +31,7 @@ import { copyE2EShowcaseRepository } from './support/showcaseRepository.js';
 const screenshotMode = ['scr', 'vrt'].includes(process.env.STELLA_TEST_MODE ?? '');
 const visualQaDirectory = process.env.STELLA_SCREENSHOT_OUTPUT ?? 'screenshots';
 const terminalMarkerFile = '.stella-vrt-terminal-starts';
+const terminalRenderFile = '.stella-vrt-terminal-renders';
 const terminalShellFile = '.stella-vrt-terminal-shell';
 const historyVisualCommitDate = '2025-11-04T12:00:00+09:00';
 
@@ -36,6 +39,112 @@ async function listPngFiles(directory: string): Promise<string[]> {
   return (await readdir(directory, { recursive: true }))
     .filter((path) => path.endsWith('.png'))
     .toSorted();
+}
+
+interface TerminalTopCapture {
+  crop: ScreenshotCrop;
+  image: string;
+}
+
+async function readTerminalRenderCount(path: string): Promise<number> {
+  try {
+    return (await readFile(path, 'utf8')).split('\n').filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+}
+
+async function waitForTerminalRender(path: string, previousCount: number): Promise<void> {
+  await browser.waitUntil(async () => (await readTerminalRenderCount(path)) > previousCount, {
+    timeout: 20_000,
+    timeoutMsg: 'The terminal did not redraw after SIGWINCH.',
+  });
+}
+
+async function captureTerminalTop(): Promise<TerminalTopCapture> {
+  const crop = await browser.execute(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.terminal-host .xterm-screen canvas');
+    if (!canvas) throw new Error('The terminal canvas is missing.');
+    const bounds = canvas.getBoundingClientRect();
+    const scale = window.devicePixelRatio;
+    return {
+      x: Math.round(bounds.left * scale),
+      y: Math.round(bounds.top * scale),
+      width: Math.round(bounds.width * scale),
+      height: Math.min(Math.round(bounds.height * scale), Math.round(120 * scale)),
+    };
+  });
+  return { crop, image: await browser.takeScreenshot() };
+}
+
+function terminalTopCropsMatch(baseline: TerminalTopCapture, current: TerminalTopCapture): boolean {
+  return (
+    current.crop.height === baseline.crop.height &&
+    current.crop.width === baseline.crop.width &&
+    current.crop.x === baseline.crop.x &&
+    current.crop.y === baseline.crop.y
+  );
+}
+
+async function waitForStableTerminalTop(): Promise<TerminalTopCapture> {
+  let previous: TerminalTopCapture | undefined;
+  let stable: TerminalTopCapture | undefined;
+  await browser.waitUntil(
+    async () => {
+      await browser.execute(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+      );
+      const hasCanvas = await browser.execute(() =>
+        Boolean(document.querySelector('.terminal-host .xterm-screen canvas')),
+      );
+      if (!hasCanvas) {
+        previous = undefined;
+        return false;
+      }
+      const current = await captureTerminalTop();
+      if (!previous) {
+        previous = current;
+        return false;
+      }
+      const difference = await compareScreenshotPixels(previous.image, current.image, {
+        backgroundSelector: '.terminal-host .xterm-screen',
+        crop: previous.crop,
+        maxChannelDifference: 0,
+      });
+      const matchingCrop = terminalTopCropsMatch(previous, current);
+      previous = current;
+      if (!matchingCrop) return false;
+      if (
+        !difference.dimensionsMatch ||
+        difference.changedPixels !== 0 ||
+        difference.foregroundPixels === 0
+      )
+        return false;
+      stable = current;
+      return true;
+    },
+    {
+      interval: 0,
+      timeout: 20_000,
+      timeoutMsg: 'The terminal renderer did not stabilize.',
+    },
+  );
+  if (!stable) throw new Error('The terminal renderer did not stabilize.');
+  return stable;
+}
+
+async function expectTerminalTopToMatch(
+  baseline: TerminalTopCapture,
+  current: TerminalTopCapture,
+): Promise<void> {
+  expect(terminalTopCropsMatch(baseline, current)).toBe(true);
+  const difference = await compareScreenshotPixels(baseline.image, current.image, {
+    backgroundSelector: '.terminal-host .xterm-screen',
+    crop: baseline.crop,
+    maxChannelDifference: 16,
+  });
+  expect(difference.dimensionsMatch).toBe(true);
+  expect(difference.changedPixels / difference.totalPixels).toBeLessThanOrEqual(0.001);
 }
 
 interface VisualRepository {
@@ -148,24 +257,25 @@ describe('視覚確認用スクリーンショット', () => {
         await $('button[aria-label="Diff"]').click();
 
         try {
+          const terminalRenderPath = join(visualRoot, terminalRenderFile);
           await browser.keys(['Meta', 'j']);
           await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
           await $('.terminal-host .xterm').waitForDisplayed({ timeout: 20_000 });
+          await waitForTerminalRender(terminalRenderPath, 0);
+          const initialTop = await waitForStableTerminalTop();
           await saveScreenshot(
             visualQaDirectory,
             appearance,
             join('diff', 'terminal', 'single.png'),
           );
-
-          const add = $('button[aria-label="Add terminal"]');
-          await add.click();
-          await browser.waitUntil(
-            () => browser.execute(() => document.querySelectorAll('.terminal-pane').length === 2),
-            { timeout: 20_000, timeoutMsg: 'Two terminal sessions were not displayed.' },
+          await saveScreenshot(
+            visualQaDirectory,
+            appearance,
+            join('diff', 'terminal', 'bottom-initial.png'),
           );
-          await saveScreenshot(visualQaDirectory, appearance, join('diff', 'terminal', 'two.png'));
 
           await setLogicalWindowSize(1280, 800);
+          const rendersBeforeRight = await readTerminalRenderCount(terminalRenderPath);
           await $('.titlebar-actions button:last-child').click();
           await $('button[data-settings-category="terminal"]').click();
           await selectSetting('terminal-position', 'right');
@@ -180,20 +290,14 @@ describe('視覚確認用スクリーンショット', () => {
               ),
             { timeout: 20_000, timeoutMsg: 'The terminal dock did not move to the right.' },
           );
+          await waitForTerminalRender(terminalRenderPath, rendersBeforeRight);
           await saveScreenshot(
             visualQaDirectory,
             appearance,
             join('diff', 'terminal', 'right.png'),
           );
 
-          await $('button[aria-label="Maximize terminal"]').click();
-          await saveScreenshot(
-            visualQaDirectory,
-            appearance,
-            join('diff', 'terminal', 'maximized.png'),
-          );
-          await $('button[aria-label="Minimize terminal"]').click();
-
+          const rendersBeforeBottom = await readTerminalRenderCount(terminalRenderPath);
           await $('.titlebar-actions button:last-child').click();
           await $('button[data-settings-category="terminal"]').click();
           await selectSetting('terminal-position', 'bottom');
@@ -208,6 +312,30 @@ describe('視覚確認用スクリーンショット', () => {
               ),
             { timeout: 20_000, timeoutMsg: 'The terminal dock did not return to the bottom.' },
           );
+          await waitForTerminalRender(terminalRenderPath, rendersBeforeBottom);
+          const returnedTop = await waitForStableTerminalTop();
+          await saveScreenshot(
+            visualQaDirectory,
+            appearance,
+            join('diff', 'terminal', 'bottom-returned.png'),
+          );
+          await expectTerminalTopToMatch(initialTop, returnedTop);
+
+          await $('button[aria-label="Maximize terminal"]').click();
+          await saveScreenshot(
+            visualQaDirectory,
+            appearance,
+            join('diff', 'terminal', 'maximized.png'),
+          );
+          await $('button[aria-label="Minimize terminal"]').click();
+
+          const add = $('button[aria-label="Add terminal"]');
+          await add.click();
+          await browser.waitUntil(
+            () => browser.execute(() => document.querySelectorAll('.terminal-pane').length === 2),
+            { timeout: 20_000, timeoutMsg: 'Two terminal sessions were not displayed.' },
+          );
+          await saveScreenshot(visualQaDirectory, appearance, join('diff', 'terminal', 'two.png'));
 
           for (let index = 0; index < 6; index += 1) {
             // oxlint-disable-next-line no-await-in-loop -- タブの更新後に次のセッションを追加する。
@@ -286,11 +414,24 @@ describe('視覚確認用スクリーンショット', () => {
           `#!/bin/sh
 script_directory=$(dirname "$0")
 printf x >> "$script_directory/${terminalMarkerFile}"
+render() {
+  printf '\\033[2J\\033[H\\033[?25l'
+  printf 'Stella visual terminal\n'
+  printf 'Resize redraw is deterministic.\n'
+  printf 'The first terminal row must remain visible.\n'
+  printf 'ANSI fixture only.\n'
+  printf 'x\n' >> "$script_directory/${terminalRenderFile}"
+}
+trap render WINCH
+render
 trap 'exit 0' TERM
-read -r _ || exit 0
+while :; do
+  IFS= read -r _ && exit 0
+done
 `,
         );
         await writeRepositoryFile(visualRoot, terminalMarkerFile, '');
+        await writeRepositoryFile(visualRoot, terminalRenderFile, '');
       },
     );
   });

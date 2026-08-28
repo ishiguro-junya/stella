@@ -1511,7 +1511,7 @@ button:where(:has(> .lucide)) > span {
   min-width: 0;
   min-height: 0;
   flex: 1;
-  overflow: hidden;
+  overflow: clip;
   background: var(--code-surface);
   color: var(--code-text);
   font-family: var(--font-mono);
@@ -1522,6 +1522,15 @@ button:where(:has(> .lucide)) > span {
   height: 100%;
   padding: 6px;
   background: var(--code-surface) !important;
+}
+.terminal-host .xterm-helpers {
+  width: 100%;
+}
+.terminal-host .xterm .composition-view {
+  right: 0;
+  overflow: hidden;
+  background: var(--code-surface);
+  color: var(--code-text);
 }
 .terminal-host .xterm-viewport,
 .terminal-host .xterm-screen {

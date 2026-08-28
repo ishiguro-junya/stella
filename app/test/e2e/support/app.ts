@@ -12,6 +12,137 @@ type CodeFont = 'sfMono' | 'menlo' | 'monaco';
 export const SCREENSHOT_APPEARANCES: readonly ScreenshotAppearance[] = ['light', 'dark'];
 const SCREENSHOT_SIZE = { width: 1280, height: 800 } as const;
 
+export interface ScreenshotCrop {
+  height: number;
+  width: number;
+  x: number;
+  y: number;
+}
+
+interface ScreenshotPixelDifference {
+  changedPixels: number;
+  dimensionsMatch: boolean;
+  foregroundPixels: number;
+  totalPixels: number;
+}
+
+export async function compareScreenshotPixels(
+  baseline: string,
+  current: string,
+  options: {
+    backgroundSelector?: string;
+    crop?: ScreenshotCrop;
+    maxChannelDifference: number;
+  },
+): Promise<ScreenshotPixelDifference> {
+  return browser.execute(
+    async ({ baselineData, currentData, comparison }) => {
+      // oxlint-disable-next-line unicorn/consistent-function-scoping -- Browser execution cannot reference module helpers.
+      const load = (data: string): Promise<HTMLImageElement> =>
+        new Promise((resolve, reject) => {
+          const image = new Image();
+          image.addEventListener('load', () => resolve(image), { once: true });
+          image.addEventListener('error', () => reject(new Error('画像を読み込めませんでした。')), {
+            once: true,
+          });
+          image.src = `data:image/png;base64,${data}`;
+        });
+      const [baselineImage, currentImage] = await Promise.all([
+        load(baselineData),
+        load(currentData),
+      ]);
+      if (
+        baselineImage.naturalWidth !== currentImage.naturalWidth ||
+        baselineImage.naturalHeight !== currentImage.naturalHeight
+      ) {
+        return {
+          changedPixels: 0,
+          dimensionsMatch: false,
+          foregroundPixels: 0,
+          totalPixels: 1,
+        };
+      }
+
+      const crop = comparison.crop ?? {
+        height: baselineImage.naturalHeight,
+        width: baselineImage.naturalWidth,
+        x: 0,
+        y: 0,
+      };
+      const canvas = document.createElement('canvas');
+      canvas.width = crop.width;
+      canvas.height = crop.height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('画像比較用Canvasを作成できませんでした。');
+      context.drawImage(
+        baselineImage,
+        crop.x,
+        crop.y,
+        crop.width,
+        crop.height,
+        0,
+        0,
+        crop.width,
+        crop.height,
+      );
+      const baselinePixels = context.getImageData(0, 0, crop.width, crop.height).data;
+      context.clearRect(0, 0, crop.width, crop.height);
+      context.drawImage(
+        currentImage,
+        crop.x,
+        crop.y,
+        crop.width,
+        crop.height,
+        0,
+        0,
+        crop.width,
+        crop.height,
+      );
+      const currentPixels = context.getImageData(0, 0, crop.width, crop.height).data;
+
+      let background: Uint8ClampedArray | undefined;
+      if (comparison.backgroundSelector) {
+        const backgroundElement = document.querySelector<HTMLElement>(
+          comparison.backgroundSelector,
+        );
+        if (!backgroundElement) throw new Error('背景色の取得対象が見つかりませんでした。');
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = getComputedStyle(backgroundElement).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+        background = context.getImageData(0, 0, 1, 1).data;
+      }
+
+      let changedPixels = 0;
+      let foregroundPixels = 0;
+      for (let index = 0; index < baselinePixels.length; index += 4) {
+        if (
+          Math.max(
+            Math.abs(baselinePixels[index]! - currentPixels[index]!),
+            Math.abs(baselinePixels[index + 1]! - currentPixels[index + 1]!),
+            Math.abs(baselinePixels[index + 2]! - currentPixels[index + 2]!),
+            Math.abs(baselinePixels[index + 3]! - currentPixels[index + 3]!),
+          ) > comparison.maxChannelDifference
+        )
+          changedPixels += 1;
+        if (
+          background &&
+          (currentPixels[index] !== background[0] ||
+            currentPixels[index + 1] !== background[1] ||
+            currentPixels[index + 2] !== background[2])
+        )
+          foregroundPixels += 1;
+      }
+      return {
+        changedPixels,
+        dimensionsMatch: true,
+        foregroundPixels,
+        totalPixels: crop.width * crop.height,
+      };
+    },
+    { baselineData: baseline, currentData: current, comparison: options },
+  );
+}
+
 export async function debugAt(name: string): Promise<void> {
   if (process.env.STELLA_E2E_BREAKPOINT === name) await browser.debug();
 }
@@ -416,83 +547,11 @@ async function saveLogicalScreenshot(path: string): Promise<void> {
     throw new Error(`基準画像がありません: ${baselinePath}`);
   }
   const current = await readFile(path);
-  await browser.execute(
-    (url) => {
-      (window as typeof window & { stellaVrtBaseline?: string }).stellaVrtBaseline = url;
-    },
-    `data:image/png;base64,${baseline.toString('base64')}`,
+  const difference = await compareScreenshotPixels(
+    baseline.toString('base64'),
+    current.toString('base64'),
+    { maxChannelDifference: 16 },
   );
-  await browser.execute(
-    (url) => {
-      (window as typeof window & { stellaVrtCurrent?: string }).stellaVrtCurrent = url;
-    },
-    `data:image/png;base64,${current.toString('base64')}`,
-  );
-  const difference = await browser.execute(async () => {
-    const comparisonWindow = window as typeof window & {
-      stellaVrtBaseline?: string;
-      stellaVrtCurrent?: string;
-    };
-    const images = await Promise.all(
-      [comparisonWindow.stellaVrtBaseline!, comparisonWindow.stellaVrtCurrent!].map(
-        (url) =>
-          new Promise<HTMLImageElement>((resolve, reject) => {
-            const image = new Image();
-            image.addEventListener('load', () => resolve(image), { once: true });
-            image.addEventListener(
-              'error',
-              () => reject(new Error('画像を読み込めませんでした。')),
-              {
-                once: true,
-              },
-            );
-            image.src = url;
-          }),
-      ),
-    );
-    const baselineImage = images[0];
-    const currentImage = images[1];
-    if (!baselineImage || !currentImage) throw new Error('比較画像が足りません。');
-    if (
-      baselineImage.naturalWidth !== currentImage.naturalWidth ||
-      baselineImage.naturalHeight !== currentImage.naturalHeight
-    ) {
-      return { dimensionsMatch: false, changedPixels: 0, totalPixels: 1 };
-    }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = baselineImage.naturalWidth;
-    canvas.height = baselineImage.naturalHeight;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('画像比較用Canvasを作成できませんでした。');
-    context.drawImage(baselineImage, 0, 0);
-    const baselinePixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(currentImage, 0, 0);
-    const currentPixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    let changedPixels = 0;
-    for (let index = 0; index < baselinePixels.length; index += 4) {
-      if (
-        Math.max(
-          Math.abs(baselinePixels[index]! - currentPixels[index]!),
-          Math.abs(baselinePixels[index + 1]! - currentPixels[index + 1]!),
-          Math.abs(baselinePixels[index + 2]! - currentPixels[index + 2]!),
-          Math.abs(baselinePixels[index + 3]! - currentPixels[index + 3]!),
-        ) > 16
-      ) {
-        changedPixels += 1;
-      }
-    }
-    return { dimensionsMatch: true, changedPixels, totalPixels: canvas.width * canvas.height };
-  });
-  await browser.execute(() => {
-    const comparisonWindow = window as typeof window & {
-      stellaVrtBaseline?: string;
-      stellaVrtCurrent?: string;
-    };
-    delete comparisonWindow.stellaVrtBaseline;
-    delete comparisonWindow.stellaVrtCurrent;
-  });
   if (!difference.dimensionsMatch) throw new Error(`画像の寸法が一致しません: ${path}`);
   const changedRatio = difference.changedPixels / difference.totalPixels;
   if (changedRatio > 0.001) {

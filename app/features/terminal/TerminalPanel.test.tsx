@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => ({
   inputHandlers: [] as Array<(data: string) => void>,
   keyEventHandlers: [] as Array<(event: KeyboardEvent) => boolean>,
   onTerminalConstruct: undefined as (() => void) | undefined,
+  onWebglImport: undefined as (() => void) | undefined,
+  onWebglLoad: undefined as (() => void) | undefined,
+  webglImportPromise: undefined as Promise<void> | undefined,
+  webglAddons: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
   invoke: vi.fn<(command: string, arguments_: Record<string, unknown>) => Promise<unknown>>(),
   isTauri: vi.fn<() => boolean>(),
   fitDimensions: { cols: 80, rows: 24 } as { cols: number; rows: number } | undefined,
@@ -35,11 +39,14 @@ const mocks = vi.hoisted(() => ({
     cols: number;
     attachCustomKeyEventHandler: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
+    element?: HTMLDivElement;
+    loadAddon: ReturnType<typeof vi.fn>;
     onData: ReturnType<typeof vi.fn>;
     onRender: ReturnType<typeof vi.fn>;
     onTitleChange: ReturnType<typeof vi.fn>;
     options: Record<string, unknown>;
     refresh: ReturnType<typeof vi.fn>;
+    resize: ReturnType<typeof vi.fn>;
     rows: number;
     write: ReturnType<typeof vi.fn>;
   }>,
@@ -105,7 +112,15 @@ vi.mock('@xterm/xterm', () => ({
       },
     );
     focus = vi.fn<() => void>();
-    loadAddon = vi.fn<(addon: unknown) => void>();
+    loadAddon = vi.fn<(addon: unknown) => void>((addon) => {
+      if (
+        typeof addon === 'object' &&
+        addon !== null &&
+        'isWebglAddon' in addon &&
+        addon.isWebglAddon === true
+      )
+        mocks.onWebglLoad?.();
+    });
     onData = vi.fn<(handler: (data: string) => void) => void>((handler) => {
       mocks.inputHandlers.push(handler);
     });
@@ -136,6 +151,10 @@ vi.mock('@xterm/xterm', () => ({
       host.append(this.element);
     }
     reset = vi.fn<() => void>();
+    resize = vi.fn<(columns: number, rows: number) => void>((columns, rows) => {
+      this.cols = columns;
+      this.rows = rows;
+    });
     refresh = vi.fn<(start: number, end: number) => void>(() => {
       if (!mocks.autoRender) return;
       queueMicrotask(() => {
@@ -175,12 +194,21 @@ vi.mock('@xterm/addon-web-links', () => ({
     }
   },
 }));
-vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: class {
-    dispose = vi.fn<() => void>();
-    onContextLoss = vi.fn<(listener: () => void) => void>();
-  },
-}));
+vi.mock('@xterm/addon-webgl', async () => {
+  mocks.onWebglImport?.();
+  await mocks.webglImportPromise;
+  return {
+    WebglAddon: class {
+      dispose = vi.fn<() => void>();
+      isWebglAddon = true;
+      onContextLoss = vi.fn<(listener: () => void) => void>();
+
+      constructor() {
+        mocks.webglAddons.push(this);
+      }
+    },
+  };
+});
 vi.mock('../../ui/RowActionMenu', () => ({
   RowActionMenu: ({
     items,
@@ -200,6 +228,7 @@ vi.mock('../../ui/RowActionMenu', () => ({
 }));
 
 import {
+  discardTerminalRuntimes,
   stopRunningTerminals,
   stopTerminalsForRepository,
   TerminalPanel,
@@ -375,6 +404,10 @@ afterEach(() => {
   mocks.inputHandlers.length = 0;
   mocks.keyEventHandlers.length = 0;
   mocks.onTerminalConstruct = undefined;
+  mocks.onWebglImport = undefined;
+  mocks.onWebglLoad = undefined;
+  mocks.webglImportPromise = undefined;
+  mocks.webglAddons.length = 0;
   mocks.invoke.mockReset();
   mocks.isTauri.mockReset();
   mocks.fitDimensions = { cols: 80, rows: 24 };
@@ -397,6 +430,42 @@ describe('TerminalPanel', () => {
         observe = vi.fn<(element: Element) => void>();
       },
     );
+  });
+
+  it('loads WebGL for a replacement host while the old host import is pending', async () => {
+    const terminalId = `replacement-webgl-${crypto.randomUUID()}`;
+    const replacement = document.createElement('div');
+    const get = Reflect.get(Map.prototype, 'get') as (
+      this: Map<unknown, unknown>,
+      key: unknown,
+    ) => unknown;
+    let hostReplaced = false;
+    let resolveWebglImport: (() => void) | undefined;
+    mocks.webglImportPromise = new Promise((resolve) => {
+      resolveWebglImport = resolve;
+    });
+    mocks.onWebglImport = () => {
+      hostReplaced = true;
+    };
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockResolvedValue(`${terminalId}-session`);
+    vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key) {
+      const value = get.call(this, key);
+      return hostReplaced && key === terminalId && value instanceof HTMLDivElement
+        ? replacement
+        : value;
+    });
+
+    const { rerender } = render(<Harness terminalId={terminalId} />);
+    await waitFor(() => expect(hostReplaced).toBe(true));
+    rerender(<Harness terminalId={terminalId} fontSize={110} />);
+    act(() => resolveWebglImport?.());
+
+    await waitFor(() => expect(mocks.terminals[0]?.loadAddon).toHaveBeenCalledTimes(3));
+    expect(mocks.webglAddons).toHaveLength(1);
+    const lifecycle = mocks.channels.at(-1);
+    if (!lifecycle) throw new Error('Terminal lifecycle was not prepared.');
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
   });
 
   it('starts after first render and stable fitting', async () => {
@@ -436,6 +505,246 @@ describe('TerminalPanel', () => {
     const lifecycle = mocks.channels.at(-1);
     if (!lifecycle) throw new Error('Terminal lifecycle was not prepared');
     act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it('does not attach an async terminal to a host replaced while it initializes', async () => {
+    const terminalId = `replaced-host-${crypto.randomUUID()}`;
+    const replacement = document.createElement('div');
+    const get = Reflect.get(Map.prototype, 'get') as (
+      this: Map<unknown, unknown>,
+      key: unknown,
+    ) => unknown;
+    let hostReplaced = false;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockResolvedValue(`${terminalId}-session`);
+    mocks.onTerminalConstruct = () => {
+      hostReplaced = true;
+    };
+    vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key) {
+      const value = get.call(this, key);
+      return hostReplaced && key === terminalId && value instanceof HTMLDivElement
+        ? replacement
+        : value;
+    });
+
+    render(<Harness terminalId={terminalId} />);
+    const host = document.querySelector<HTMLDivElement>('.terminal-host');
+    if (!host) throw new Error('The initial terminal host was not rendered.');
+
+    await waitFor(() => expect(mocks.terminals).toHaveLength(1));
+    expect(mocks.terminals[0]?.element?.parentElement).not.toBe(host);
+  });
+
+  it('refits the current terminal after WebGL loading updates its cell dimensions', async () => {
+    const terminalId = `webgl-refit-${crypto.randomUUID()}`;
+    const frames: FrameRequestCallback[] = [];
+    mocks.isTauri.mockReturnValue(true);
+    mocks.fitDimensions = { cols: 94, rows: 13 };
+    mocks.invoke.mockImplementation((command) =>
+      Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+    );
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+
+    render(<Harness terminalId={terminalId} />);
+
+    await waitFor(() => expect(mocks.terminals[0]?.onRender).toHaveBeenCalledOnce());
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_start',
+        expect.objectContaining({ terminalId }),
+      ),
+    );
+    await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+    act(() => frames.shift()?.(0));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('terminal_resize', {
+        repoId: 'repo',
+        terminalId,
+        sessionId: `${terminalId}-session`,
+        rows: 13,
+        columns: 94,
+      }),
+    );
+    await waitFor(() => expect(mocks.terminals[0]?.loadAddon).toHaveBeenCalledTimes(3));
+    mocks.fitDimensions = { cols: 98, rows: 13 };
+    await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+    act(() => frames.shift()?.(0));
+    await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+    act(() => frames.shift()?.(0));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('terminal_resize', {
+        repoId: 'repo',
+        terminalId,
+        sessionId: `${terminalId}-session`,
+        rows: 13,
+        columns: 98,
+      }),
+    );
+    const lifecycle = mocks.channels.at(-1);
+    if (!lifecycle) throw new Error('Terminal lifecycle was not prepared');
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it('retains the WebGL addon and terminal DOM across a temporary remount', async () => {
+    const terminalId = `retain-webgl-${crypto.randomUUID()}`;
+    const frames: FrameRequestCallback[] = [];
+    let resolveResize: (() => void) | undefined;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockImplementation((command) =>
+      Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+    );
+    const first = render(<Harness terminalId={terminalId} position="right" />);
+    await waitFor(() => expect(mocks.terminals[0]?.loadAddon).toHaveBeenCalledTimes(3));
+    const terminal = mocks.terminals[0];
+    const lifecycle = mocks.channels.at(-1);
+    const webgl = mocks.webglAddons[0];
+    const output = mocks.channels.at(-2);
+    const element = terminal?.element;
+    if (!terminal || !lifecycle || !output || !webgl || !element)
+      throw new Error('Terminal startup was incomplete.');
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+    first.unmount();
+    mocks.invoke.mockClear();
+    mocks.invoke.mockImplementation((command) => {
+      if (command !== 'terminal_resize') return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        resolveResize = () => resolve(undefined);
+      });
+    });
+    terminal.refresh.mockClear();
+    terminal.write.mockClear();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const second = render(<Harness terminalId={terminalId} position="bottom" />);
+    await waitFor(() => expect(element.parentElement).not.toBeNull());
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() => expect(resolveResize).toBeTypeOf('function'));
+    act(() => output.onmessage?.([65]));
+    expect(terminal.refresh).not.toHaveBeenCalled();
+    expect(terminal.write).not.toHaveBeenCalled();
+
+    act(() => resolveResize?.());
+    await waitFor(() => expect(terminal.refresh).toHaveBeenCalledWith(0, terminal.rows - 1));
+    await waitFor(() => expect(terminal.write).toHaveBeenCalledWith('A', expect.any(Function)));
+
+    expect(mocks.terminals).toHaveLength(1);
+    expect(terminal.element).toBe(element);
+    expect(terminal.loadAddon).toHaveBeenCalledTimes(3);
+    expect(mocks.webglAddons).toHaveLength(1);
+    expect(webgl.dispose).not.toHaveBeenCalled();
+    expect(terminal.refresh).toHaveBeenCalledOnce();
+    expect(terminal.refresh.mock.invocationCallOrder[0]).toBeLessThan(
+      terminal.write.mock.invocationCallOrder[0]!,
+    );
+    second.unmount();
+
+    terminal.refresh.mockClear();
+    mocks.invoke.mockClear();
+    mocks.invoke.mockImplementation((command) =>
+      command === 'terminal_resize'
+        ? Promise.reject(new Error('resize failed'))
+        : Promise.resolve(undefined),
+    );
+    const failed = render(<Harness terminalId={terminalId} position="right" />);
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() =>
+      expect(
+        mocks.invoke.mock.calls.filter(([command]) => command === 'terminal_resize'),
+      ).toHaveLength(1),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(terminal.refresh).not.toHaveBeenCalled();
+    failed.unmount();
+
+    mocks.invoke.mockClear();
+    mocks.invoke.mockImplementation((command) => {
+      if (command !== 'terminal_resize') return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        resolveResize = () => resolve(undefined);
+      });
+    });
+    resolveResize = undefined;
+    const third = render(<Harness terminalId={terminalId} position="right" />);
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() => expect(resolveResize).toBeTypeOf('function'));
+    discardTerminalRuntimes([terminalId]);
+    act(() => resolveResize?.());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(terminal.refresh).not.toHaveBeenCalled();
+    expect(terminal.dispose).toHaveBeenCalledOnce();
+    third.unmount();
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it('does not refit after the terminal is disposed while WebGL loading completes', async () => {
+    const terminalId = `disposed-webgl-${crypto.randomUUID()}`;
+    const frames: FrameRequestCallback[] = [];
+    mocks.isTauri.mockReturnValue(true);
+    mocks.fitDimensions = { cols: 94, rows: 13 };
+    mocks.invoke.mockImplementation((command) =>
+      Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+    );
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+
+    const view = render(<Harness terminalId={terminalId} />);
+    await waitFor(() => expect(mocks.terminals[0]?.onRender).toHaveBeenCalledOnce());
+    for (let index = 0; index < 3; index += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- 次の初期化フレームは前の処理完了後に実行する。
+      await waitFor(() => expect(frames).toHaveLength(1));
+      act(() => frames.shift()?.(0));
+    }
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_start',
+        expect.objectContaining({ terminalId }),
+      ),
+    );
+    await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+    act(() => frames.shift()?.(0));
+    await waitFor(() =>
+      expect(
+        mocks.invoke.mock.calls.filter(([command]) => command === 'terminal_resize'),
+      ).toHaveLength(1),
+    );
+    await waitFor(() => expect(mocks.terminals[0]?.loadAddon).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+
+    view.unmount();
+    discardTerminalRuntimes([terminalId]);
+    act(() => frames.shift()?.(0));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      mocks.invoke.mock.calls.filter(([command]) => command === 'terminal_resize'),
+    ).toHaveLength(1);
+    expect(mocks.terminals[0]?.dispose).toHaveBeenCalledOnce();
   });
 
   it('acknowledges output processed before terminal_start resolves', async () => {
@@ -478,6 +787,319 @@ describe('TerminalPanel', () => {
     );
     act(() => lifecycle.onmessage?.({ event: 'exited' }));
   });
+
+  it('fits xterm before the PTY resize and flushes output after it completes', async () => {
+    const terminalId = `resize-output-${crypto.randomUUID()}`;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockImplementation((command) =>
+      Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+    );
+    const { rerender } = render(<Harness terminalId={terminalId} position="right" />);
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_start',
+        expect.objectContaining({ terminalId }),
+      ),
+    );
+    const output = mocks.channels.at(-2);
+    const lifecycle = mocks.channels.at(-1);
+    const terminal = mocks.terminals[0];
+    const fit = mocks.fitAddons[0]?.fit;
+    if (!output || !lifecycle || !terminal || !fit)
+      throw new Error('Terminal startup was incomplete.');
+    act(() => lifecycle.onmessage?.({ event: 'started' }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_resize',
+        expect.objectContaining({ sessionId: `${terminalId}-session` }),
+      ),
+    );
+
+    let resolveResize: (() => void) | undefined;
+    const frames: FrameRequestCallback[] = [];
+    mocks.invoke.mockClear();
+    mocks.invoke.mockImplementation((command) => {
+      if (command !== 'terminal_resize') return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        resolveResize = () => resolve(undefined);
+      });
+    });
+    mocks.fitDimensions = { cols: 119, rows: 13 };
+    terminal.write.mockClear();
+    fit.mockClear();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+
+    rerender(<Harness terminalId={terminalId} position="bottom" />);
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('terminal_resize', {
+        repoId: 'repo',
+        terminalId,
+        sessionId: `${terminalId}-session`,
+        rows: 13,
+        columns: 119,
+      }),
+    );
+    expect(fit).toHaveBeenCalledOnce();
+
+    act(() => {
+      output.onmessage?.([0xe3]);
+      output.onmessage?.([0x81, 0x82]);
+    });
+    expect(terminal.write).not.toHaveBeenCalled();
+
+    act(() => resolveResize?.());
+    await waitFor(() => expect(fit).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(terminal.write.mock.calls).toEqual([
+        ['', expect.any(Function)],
+        ['あ', expect.any(Function)],
+      ]),
+    );
+    expect(fit.mock.invocationCallOrder[0]).toBeLessThan(mocks.invoke.mock.invocationCallOrder[0]!);
+    expect(mocks.invoke.mock.invocationCallOrder[0]).toBeLessThan(
+      terminal.write.mock.invocationCallOrder[0]!,
+    );
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenLastCalledWith('terminal_ack', {
+        repoId: 'repo',
+        terminalId,
+        sessionId: `${terminalId}-session`,
+        processedBytes: 3,
+      }),
+    );
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it('holds output until the final consecutive PTY resize completes', async () => {
+    const terminalId = `consecutive-resize-${crypto.randomUUID()}`;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockImplementation((command) =>
+      Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+    );
+    const { rerender } = render(<Harness terminalId={terminalId} />);
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_start',
+        expect.objectContaining({ terminalId }),
+      ),
+    );
+    const output = mocks.channels.at(-2);
+    const lifecycle = mocks.channels.at(-1);
+    const terminal = mocks.terminals[0];
+    if (!output || !lifecycle || !terminal) throw new Error('Terminal startup was incomplete.');
+    act(() => lifecycle.onmessage?.({ event: 'started' }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_resize',
+        expect.objectContaining({ sessionId: `${terminalId}-session` }),
+      ),
+    );
+    await waitFor(() => expect(terminal.loadAddon).toHaveBeenCalledTimes(3));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+    const resizeResolvers: Array<() => void> = [];
+    const frames: FrameRequestCallback[] = [];
+    mocks.invoke.mockClear();
+    mocks.invoke.mockImplementation((command) => {
+      if (command !== 'terminal_resize') return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        resizeResolvers.push(() => resolve(undefined));
+      });
+    });
+    terminal.write.mockClear();
+    mocks.fitDimensions = { cols: 119, rows: 13 };
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+
+    rerender(<Harness terminalId={terminalId} fontSize={110} />);
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() => expect(resizeResolvers).toHaveLength(1));
+    act(() => {
+      output.onmessage?.([0xe3]);
+      output.onmessage?.([0x81, 0x82]);
+      mocks.fitDimensions = { cols: 120, rows: 12 };
+    });
+    rerender(<Harness terminalId={terminalId} fontSize={120} />);
+    expect(terminal.write).not.toHaveBeenCalled();
+
+    act(() => resizeResolvers.shift()?.());
+    await waitFor(() => expect(frames).toHaveLength(1));
+    expect(terminal.write).not.toHaveBeenCalled();
+    act(() => frames.shift()?.(0));
+    await waitFor(() => expect(resizeResolvers).toHaveLength(1));
+    expect(mocks.invoke).toHaveBeenCalledWith('terminal_resize', {
+      repoId: 'repo',
+      terminalId,
+      sessionId: `${terminalId}-session`,
+      rows: 12,
+      columns: 120,
+    });
+    expect(terminal.write).not.toHaveBeenCalled();
+
+    act(() => resizeResolvers.shift()?.());
+    await waitFor(() =>
+      expect(terminal.write.mock.calls).toEqual([
+        ['', expect.any(Function)],
+        ['あ', expect.any(Function)],
+      ]),
+    );
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenLastCalledWith('terminal_ack', {
+        repoId: 'repo',
+        terminalId,
+        sessionId: `${terminalId}-session`,
+        processedBytes: 3,
+      }),
+    );
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it('retries the same PTY size after a resize failure', async () => {
+    const terminalId = `retry-resize-${crypto.randomUUID()}`;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockImplementation((command) =>
+      Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+    );
+    const { rerender } = render(<Harness terminalId={terminalId} />);
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_start',
+        expect.objectContaining({ terminalId }),
+      ),
+    );
+    const lifecycle = mocks.channels.at(-1);
+    const fit = mocks.fitAddons[0]?.fit;
+    if (!lifecycle || !fit) throw new Error('Terminal startup was incomplete.');
+    act(() => lifecycle.onmessage?.({ event: 'started' }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_resize',
+        expect.objectContaining({ sessionId: `${terminalId}-session` }),
+      ),
+    );
+
+    let attempts = 0;
+    const frames: FrameRequestCallback[] = [];
+    mocks.invoke.mockClear();
+    mocks.invoke.mockImplementation((command) => {
+      if (command !== 'terminal_resize') return Promise.resolve(undefined);
+      attempts += 1;
+      return attempts === 1
+        ? Promise.reject(new Error('resize failed'))
+        : Promise.resolve(undefined);
+    });
+    mocks.fitDimensions = { cols: 119, rows: 13 };
+    fit.mockClear();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+
+    rerender(<Harness terminalId={terminalId} fontSize={110} />);
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() => expect(fit).toHaveBeenCalledOnce());
+
+    rerender(<Harness terminalId={terminalId} fontSize={120} />);
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
+    await waitFor(() =>
+      expect(
+        mocks.invoke.mock.calls.filter(([command]) => command === 'terminal_resize'),
+      ).toHaveLength(2),
+    );
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it.each(['exited', 'error'] as const)(
+    'discards pending resize work on %s lifecycle events',
+    async (event) => {
+      const terminalId = `discard-resize-${event}-${crypto.randomUUID()}`;
+      mocks.isTauri.mockReturnValue(true);
+      mocks.invoke.mockImplementation((command) =>
+        Promise.resolve(command === 'terminal_start' ? `${terminalId}-session` : undefined),
+      );
+      const { rerender } = render(<Harness terminalId={terminalId} />);
+      await waitFor(() =>
+        expect(mocks.invoke).toHaveBeenCalledWith(
+          'terminal_start',
+          expect.objectContaining({ terminalId }),
+        ),
+      );
+      const output = mocks.channels.at(-2);
+      const lifecycle = mocks.channels.at(-1);
+      const terminal = mocks.terminals[0];
+      const fit = mocks.fitAddons[0]?.fit;
+      if (!output || !lifecycle || !terminal || !fit)
+        throw new Error('Terminal startup was incomplete.');
+      act(() => lifecycle.onmessage?.({ event: 'started' }));
+      await waitFor(() =>
+        expect(mocks.invoke).toHaveBeenCalledWith(
+          'terminal_resize',
+          expect.objectContaining({ sessionId: `${terminalId}-session` }),
+        ),
+      );
+
+      let resolveResize: (() => void) | undefined;
+      const frames: FrameRequestCallback[] = [];
+      mocks.invoke.mockClear();
+      mocks.invoke.mockImplementation((command) => {
+        if (command !== 'terminal_resize') return Promise.resolve(undefined);
+        return new Promise((resolve) => {
+          resolveResize = () => resolve(undefined);
+        });
+      });
+      mocks.fitDimensions = { cols: 119, rows: 13 };
+      terminal.write.mockClear();
+      fit.mockClear();
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      vi.stubGlobal('cancelAnimationFrame', () => undefined);
+
+      rerender(<Harness terminalId={terminalId} fontSize={110} />);
+      await waitFor(() => expect(frames).toHaveLength(1));
+      act(() => frames.shift()?.(0));
+      await waitFor(() =>
+        expect(mocks.invoke).toHaveBeenCalledWith('terminal_resize', {
+          repoId: 'repo',
+          terminalId,
+          sessionId: `${terminalId}-session`,
+          rows: 13,
+          columns: 119,
+        }),
+      );
+      act(() => output.onmessage?.([65]));
+      rerender(<Harness terminalId={terminalId} fontSize={120} />);
+      act(() =>
+        lifecycle.onmessage?.(
+          event === 'error' ? { event, message: 'terminal failed' } : { event },
+        ),
+      );
+      act(() => resolveResize?.());
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(fit).toHaveBeenCalledOnce();
+      expect(terminal.write).not.toHaveBeenCalled();
+      expect(
+        mocks.invoke.mock.calls.filter(([command]) => command === 'terminal_resize'),
+      ).toHaveLength(1);
+    },
+  );
 
   it('prioritizes OSC titles over process titles and returns to the shell name when unavailable', async () => {
     const terminalId = `title-${crypto.randomUUID()}`;
@@ -583,6 +1205,28 @@ describe('TerminalPanel', () => {
 
     await waitFor(() => expect(fit.mock.calls.length).toBeGreaterThan(fitCalls));
     expect(mocks.terminals).toHaveLength(1);
+    const lifecycle = mocks.channels.at(-1);
+    if (!lifecycle) throw new Error('Terminal lifecycle was not prepared');
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it('uses a one-pixel overview ruler without disabling scrollback', async () => {
+    const terminalId = `terminal-overview-ruler-${crypto.randomUUID()}`;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockResolvedValue(`${terminalId}-session`);
+    render(<Harness terminalId={terminalId} />);
+
+    await waitFor(() => expect(mocks.terminals).toHaveLength(1));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        'terminal_start',
+        expect.objectContaining({ terminalId }),
+      ),
+    );
+    expect(mocks.terminals[0]?.options).toMatchObject({
+      overviewRuler: { width: 1 },
+      scrollback: 10000,
+    });
     const lifecycle = mocks.channels.at(-1);
     if (!lifecycle) throw new Error('Terminal lifecycle was not prepared');
     act(() => lifecycle.onmessage?.({ event: 'exited' }));
@@ -1473,7 +2117,8 @@ describe('TerminalPanel', () => {
         expect.objectContaining({ columns: 101, rows: 31, terminalId }),
       ),
     );
-    expect(frames).toHaveLength(0);
+    await waitFor(() => expect(frames).toHaveLength(1));
+    act(() => frames.shift()?.(0));
 
     const lifecycle = mocks.channels.at(-1);
     if (!lifecycle || !resolveStart) throw new Error('Terminal start was not prepared');

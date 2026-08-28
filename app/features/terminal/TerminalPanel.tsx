@@ -57,9 +57,13 @@ interface Runtime {
   processedBytes: number;
   decoder: TextDecoder;
   webgl?: import('@xterm/addon-webgl').WebglAddon;
-  webglLoading?: boolean;
+  webglLoadingHost?: HTMLDivElement;
   initialRenderComplete?: boolean;
   resizeFrame?: number;
+  resizePromise?: Promise<void>;
+  resizePending?: boolean;
+  resizeAfterReconnect?: boolean;
+  pendingOutput?: Uint8Array[];
   lastRows?: number;
   lastColumns?: number;
   generation: number;
@@ -112,6 +116,13 @@ function terminalRuntimeEnded(runtime: Runtime): boolean {
   return runtime.status === 'exited' || runtime.status === 'error';
 }
 
+function invalidateTerminalRuntime(runtime: Runtime): void {
+  runtime.generation += 1;
+  delete runtime.pendingOutput;
+  delete runtime.resizePending;
+  delete runtime.resizePromise;
+}
+
 async function closeRuntime(runtime: Runtime): Promise<void> {
   if (runtime.closePromise) return runtime.closePromise;
   const closePromise = (async (): Promise<void> => {
@@ -131,7 +142,7 @@ async function closeRuntime(runtime: Runtime): Promise<void> {
       if (request) await invoke('terminal_close', request);
       await runtime.lifecycleEndPromise;
     }
-    runtime.generation += 1;
+    invalidateTerminalRuntime(runtime);
     delete runtime.sessionId;
     delete runtime.oscTitle;
     delete runtime.processTitle;
@@ -222,6 +233,38 @@ function queueTerminalInput(runtime: Runtime, value: string): void {
     .catch(() => undefined);
 }
 
+function writeTerminalOutput(runtime: Runtime, generation: number, output: Uint8Array): void {
+  if (runtime.generation !== generation || !runtime.terminal) return;
+  runtime.terminal.write(runtime.decoder.decode(output, { stream: true }), () => {
+    if (runtime.generation !== generation) return;
+    runtime.processedBytes += output.byteLength;
+    if (!runtime.sessionId) return;
+    const request = terminalSessionRequest(runtime, runtime.sessionId);
+    if (!request) return;
+    void invoke('terminal_ack', {
+      ...request,
+      processedBytes: runtime.processedBytes,
+    }).catch(() => undefined);
+  });
+}
+
+function queueTerminalOutput(runtime: Runtime, generation: number, output: Uint8Array): void {
+  if (runtime.generation !== generation) return;
+  if (runtime.resizePromise || runtime.resizeFrame !== undefined || runtime.resizePending) {
+    (runtime.pendingOutput ??= []).push(output);
+    return;
+  }
+  writeTerminalOutput(runtime, generation, output);
+}
+
+function flushTerminalOutput(runtime: Runtime, generation: number): void {
+  while (runtime.generation === generation && runtime.pendingOutput?.length) {
+    const output = runtime.pendingOutput.shift();
+    if (output) writeTerminalOutput(runtime, generation, output);
+  }
+  if (runtime.generation === generation) delete runtime.pendingOutput;
+}
+
 function applyTerminalOptions(
   terminal: import('@xterm/xterm').Terminal,
   preferences: TerminalPreferences,
@@ -242,6 +285,8 @@ function applyTerminalOptions(
         ? style.fontFamily
         : fallbackFont,
     fontSize: (13 * fontSize) / 100,
+    // スクロールバックを保ちながらFitAddonの既定14px予約を避ける。
+    overviewRuler: { width: 1 },
     scrollback: preferences.scrollback,
     theme: { background: style.backgroundColor, foreground: style.color },
   };
@@ -280,6 +325,7 @@ export function discardTerminalRuntimes(terminalIds: readonly string[]): void {
     if (!runtime) continue;
     if (runtime.resizeFrame !== undefined) cancelAnimationFrame(runtime.resizeFrame);
     runtime.resolveLifecycleEnd?.();
+    invalidateTerminalRuntime(runtime);
     runtime.terminal?.dispose();
     runtimes.delete(terminalId);
   }
@@ -389,8 +435,7 @@ export function TerminalPanel({
     if (!terminalId) return;
     const runtime = runtimes.get(terminalId);
     if (!runtime) return;
-    runtime.webgl?.dispose();
-    delete runtime.webgl;
+    runtime.resizeAfterReconnect = true;
     runtime.terminal?.element?.remove();
   }, []);
 
@@ -405,6 +450,7 @@ export function TerminalPanel({
       const runtime = runtimes.get(terminalId);
       detach(terminalId);
       if (runtime?.resizeFrame !== undefined) cancelAnimationFrame(runtime.resizeFrame);
+      if (runtime) invalidateTerminalRuntime(runtime);
       runtime?.terminal?.dispose();
       runtimes.delete(terminalId);
       metadataRef.current = next;
@@ -432,24 +478,87 @@ export function TerminalPanel({
 
   const resize = useCallback((terminalId: string): void => {
     const runtime = runtimeFor(terminalId);
-    if (!runtime.terminal || !runtime.fit || !runtime.sessionId) return;
+    if (!runtime.terminal || !runtime.fit || !runtime.sessionId) {
+      flushTerminalOutput(runtime, runtime.generation);
+      return;
+    }
+    if (runtime.resizePromise) {
+      runtime.resizePending = true;
+      return;
+    }
     if (runtime.resizeFrame !== undefined) return;
     runtime.resizeFrame = requestAnimationFrame(() => {
       delete runtime.resizeFrame;
-      runtime.fit?.fit();
-      if (!runtime.terminal || !runtime.sessionId) return;
-      const rows = Math.max(1, runtime.terminal.rows);
-      const columns = Math.max(1, runtime.terminal.cols);
-      if (runtime.lastRows === rows && runtime.lastColumns === columns) return;
-      runtime.lastRows = rows;
-      runtime.lastColumns = columns;
+      const terminal = runtime.terminal;
+      const fit = runtime.fit;
+      const generation = runtime.generation;
+      if (!terminal || !fit || !runtime.sessionId) {
+        flushTerminalOutput(runtime, generation);
+        return;
+      }
+      const dimensions = fit.proposeDimensions();
+      if (!dimensions || dimensions.rows <= 0 || dimensions.cols <= 0) {
+        flushTerminalOutput(runtime, generation);
+        return;
+      }
+      fit.fit();
+      const finalRows = Math.max(1, terminal.rows);
+      const finalColumns = Math.max(1, terminal.cols);
+      if (
+        runtime.lastRows === finalRows &&
+        runtime.lastColumns === finalColumns &&
+        !runtime.resizeAfterReconnect
+      ) {
+        flushTerminalOutput(runtime, generation);
+        return;
+      }
       const request = terminalSessionRequest(runtime, runtime.sessionId);
-      if (!request) return;
-      void invoke('terminal_resize', {
-        ...request,
-        rows,
-        columns,
-      }).catch(() => undefined);
+      if (!request) {
+        flushTerminalOutput(runtime, generation);
+        return;
+      }
+      let resolveResize: (() => void) | undefined;
+      const resizePromise = new Promise<void>((resolve) => {
+        resolveResize = resolve;
+      });
+      runtime.resizePromise = resizePromise;
+      const resizeAfterReconnect = runtime.resizeAfterReconnect === true;
+      let resizeSucceeded = false;
+      const finishResize = (succeeded: boolean): void => {
+        if (runtime.generation !== generation) return;
+        if (succeeded) {
+          runtime.lastRows = finalRows;
+          runtime.lastColumns = finalColumns;
+          resizeSucceeded = true;
+        }
+      };
+      void invoke('terminal_resize', { ...request, rows: finalRows, columns: finalColumns })
+        .then(
+          () => finishResize(true),
+          () => finishResize(false),
+        )
+        .catch(() => undefined)
+        .finally(() => {
+          if (runtime.resizePromise !== resizePromise) return;
+          delete runtime.resizePromise;
+          resolveResize?.();
+          if (runtime.resizePending) {
+            delete runtime.resizePending;
+            resize(terminalId);
+            return;
+          }
+          if (
+            resizeSucceeded &&
+            resizeAfterReconnect &&
+            runtime.resizeAfterReconnect &&
+            runtime.generation === generation &&
+            runtime.terminal === terminal
+          ) {
+            terminal.refresh(0, Math.max(0, finalRows - 1));
+            delete runtime.resizeAfterReconnect;
+          }
+          flushTerminalOutput(runtime, generation);
+        });
     });
   }, []);
 
@@ -460,11 +569,15 @@ export function TerminalPanel({
     ): Promise<void> => {
       const runtime = runtimeFor(session.terminalId);
       const host = hostRefs.current.get(session.terminalId);
-      if (!host || !isCurrent()) return;
+      const isCurrentHost = (): boolean =>
+        isCurrent() && hostRefs.current.get(session.terminalId) === host;
+      if (!host || !isCurrentHost()) return;
       if (runtime.status === 'error' && !runtime.startPromise) {
         runtime.status = 'idle';
         runtime.processedBytes = 0;
         runtime.decoder = new TextDecoder();
+        delete runtime.pendingOutput;
+        delete runtime.resizePending;
         delete runtime.lastRows;
         delete runtime.lastColumns;
       }
@@ -527,7 +640,7 @@ export function TerminalPanel({
         }
         if (!runtime.terminal) return;
       }
-      if (!isCurrent()) return;
+      if (!isCurrentHost()) return;
       if (runtime.terminal)
         applyTerminalOptions(runtime.terminal, preferences, host, codeFont, fontSize);
       if (!runtime.initialRenderComplete) {
@@ -541,27 +654,36 @@ export function TerminalPanel({
         runtime.terminal?.refresh(0, Math.max(0, runtime.terminal.rows - 1));
         try {
           for (;;) {
-            if (!isCurrent() || rendered) break;
+            if (!isCurrentHost() || rendered) break;
             // oxlint-disable-next-line no-await-in-loop -- 初回描画前の既定セル寸法でPTYを開始しない。
             await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
           }
         } finally {
           renderSubscription?.dispose();
         }
-        if (!isCurrent() || !rendered) return;
+        if (!isCurrentHost() || !rendered) return;
         runtime.initialRenderComplete = true;
       } else if (!runtime.terminal?.element) runtime.terminal?.open(host);
-      else if (runtime.terminal.element.parentElement !== host)
+      else if (runtime.terminal.element.parentElement !== host) {
         host.append(runtime.terminal.element);
-      if (!isCurrent()) return;
+        runtime.resizeAfterReconnect = true;
+      }
+      if (!isCurrentHost()) return;
       let initialSize: { rows: number; columns: number } | undefined;
       const enableWebgl = (): void => {
-        if (!runtime.terminal || runtime.webgl || runtime.webglLoading || !isCurrent()) return;
+        if (
+          !runtime.terminal ||
+          runtime.webgl ||
+          runtime.webglLoadingHost === host ||
+          !isCurrentHost()
+        )
+          return;
         const terminal = runtime.terminal;
-        runtime.webglLoading = true;
+        runtime.webglLoadingHost = host;
         void import('@xterm/addon-webgl')
           .then(({ WebglAddon }) => {
-            if (!isCurrent() || runtime.webgl || runtime.terminal !== terminal) return;
+            if (!isCurrentHost() || runtime.webgl || runtime.terminal !== terminal) return;
+            const generation = runtime.generation;
             const webgl = new WebglAddon();
             webgl.onContextLoss(() => {
               webgl.dispose();
@@ -569,20 +691,30 @@ export function TerminalPanel({
             });
             terminal.loadAddon(webgl);
             runtime.webgl = webgl;
+            requestAnimationFrame(() => {
+              if (
+                !isCurrentHost() ||
+                runtime.generation !== generation ||
+                runtime.terminal !== terminal ||
+                runtime.webgl !== webgl
+              )
+                return;
+              resize(session.terminalId);
+            });
           })
           .catch(() => {
             // 標準描画は常に使えるため、GPUの失敗で端末を止めない。
           })
           .finally(() => {
-            delete runtime.webglLoading;
+            if (runtime.webglLoadingHost === host) delete runtime.webglLoadingHost;
           });
       };
       if (!runtime.sessionId && runtime.status === 'idle') {
         let previousSize: { rows: number; columns: number } | undefined;
-        while (isCurrent()) {
+        while (isCurrentHost()) {
           // oxlint-disable-next-line no-await-in-loop -- パネル追加直後の一時的な寸法でPTYを開始しない。
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          if (!isCurrent()) return;
+          if (!isCurrentHost()) return;
           const dimensions = runtime.fit?.proposeDimensions();
           if (!dimensions || dimensions.rows <= 0 || dimensions.cols <= 0) {
             previousSize = undefined;
@@ -616,17 +748,7 @@ export function TerminalPanel({
         onOutput.onmessage = (chunk) => {
           if (runtime.generation !== generation) return;
           const output = bytes(chunk);
-          runtime.terminal?.write(runtime.decoder.decode(output, { stream: true }), () => {
-            if (runtime.generation !== generation) return;
-            runtime.processedBytes += output.byteLength;
-            if (!runtime.sessionId) return;
-            const request = terminalSessionRequest(runtime, runtime.sessionId);
-            if (!request) return;
-            void invoke('terminal_ack', {
-              ...request,
-              processedBytes: runtime.processedBytes,
-            }).catch(() => undefined);
-          });
+          queueTerminalOutput(runtime, generation, output);
         };
         const onLifecycle = new Channel<
           | { event: 'started' | 'exited'; exitCode?: number; signal?: string }
@@ -656,6 +778,7 @@ export function TerminalPanel({
             delete runtime.processTitle;
             runtime.resolveLifecycleEnd?.();
             delete runtime.resolveLifecycleEnd;
+            if (event.event === 'error') invalidateTerminalRuntime(runtime);
           }
           notify();
           if (event.event !== 'exited' || runtime.closePromise) return;
@@ -730,6 +853,8 @@ export function TerminalPanel({
     connectedTerminalIdsRef.current = next;
     for (const session of visibleSessions) {
       const runtime = runtimeFor(session.terminalId);
+      const host = hostRefs.current.get(session.terminalId);
+      if (!host) continue;
       const isSelected = selectedTerminalIdRef.current === session.terminalId;
       const deferred = deferredRestoredTerminalIdsRef.current;
       if (isSelected) deferred.delete(session.terminalId);
@@ -745,7 +870,7 @@ export function TerminalPanel({
         !cancelled &&
         mountedRef.current &&
         connectedTerminalIdsRef.current.has(session.terminalId) &&
-        hostRefs.current.has(session.terminalId);
+        hostRefs.current.get(session.terminalId) === host;
       void ensureTerminal(session, isCurrent).then(() => {
         if (isCurrent() && selectedTerminalIdRef.current === session.terminalId)
           runtimeFor(session.terminalId).terminal?.focus();
@@ -1123,8 +1248,12 @@ export function TerminalPanel({
                 >
                   <div
                     ref={(host) => {
-                      if (host) hostRefs.current.set(session.terminalId, host);
-                      else hostRefs.current.delete(session.terminalId);
+                      if (!host) return undefined;
+                      hostRefs.current.set(session.terminalId, host);
+                      return () => {
+                        if (hostRefs.current.get(session.terminalId) === host)
+                          hostRefs.current.delete(session.terminalId);
+                      };
                     }}
                     className="terminal-host"
                     role="tabpanel"

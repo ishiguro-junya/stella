@@ -7,6 +7,7 @@ import { SettingsView, type SettingsViewProps } from './SettingsView';
 import { DEFAULT_SHORTCUTS } from './shortcuts';
 
 describe('SettingsView', () => {
+  // 全カテゴリと多数のキーボード操作を確認するため10秒とし、カテゴリ別へ分割できたら既定へ戻す。
   it('switches between all setting categories without changing setting behavior', async () => {
     const user = userEvent.setup();
     const handlers = {
@@ -516,5 +517,5 @@ describe('SettingsView', () => {
     expect(within(toolchain).getByRole('status', { name: 'Loading…' })).toHaveClass(
       'settings-toolchain-loading',
     );
-  });
+  }, 10_000);
 });

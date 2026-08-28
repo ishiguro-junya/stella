@@ -30,11 +30,15 @@ describe('terminal tabs', () => {
       /\.terminal-tab-close\s*\{[^}]*align-self:\s*center;[^}]*place-items:\s*center start;[^}]*width:\s*25px;[^}]*padding:\s*0;/u,
     );
     expect(styles).toMatch(
-      /\.terminal-host\s*\{[^}]*flex:\s*1;[^}]*overflow:\s*hidden;[^}]*background:\s*var\(--code-surface\);[^}]*font-size:\s*var\(--code-font-size\);[^}]*\}/u,
+      /\.terminal-host\s*\{[^}]*flex:\s*1;[^}]*overflow:\s*clip;[^}]*background:\s*var\(--code-surface\);[^}]*font-size:\s*var\(--code-font-size\);[^}]*\}/u,
     );
     expect(styles).not.toMatch(/\.terminal-host\s*\{[^}]*padding:/u);
     expect(styles).toMatch(
       /\.terminal-host \.xterm\s*\{[^}]*box-sizing:\s*border-box;[^}]*height:\s*100%;[^}]*padding:\s*6px;/u,
+    );
+    expect(styles).toMatch(/\.terminal-host \.xterm-helpers\s*\{[^}]*width:\s*100%;/u);
+    expect(styles).toMatch(
+      /\.terminal-host \.xterm \.composition-view\s*\{[^}]*right:\s*0;[^}]*overflow:\s*hidden;[^}]*background:\s*var\(--code-surface\);[^}]*color:\s*var\(--code-text\);/u,
     );
     expect(styles).toMatch(/\.terminal-tabs\s*\{[^}]*scrollbar-width:\s*thin;/u);
     expect(styles).toMatch(/\.terminal-tabs::-webkit-scrollbar\s*\{[^}]*height:\s*4px;/u);

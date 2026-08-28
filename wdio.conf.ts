@@ -17,18 +17,21 @@ const visualQaSpec = './app/test/e2e/visual-qa.spec.ts';
 const testModes = {
   e2e: {
     appBinaryPath: './target/release/Stella (E2E)',
+    bundleIdentifier: 'com.emuni.stella.e2e',
     portRange: [4445, 4464],
     specs: ['./app/test/e2e/**/*.spec.ts'],
     exclude: [readmeScreenshotSpec, visualQaSpec],
   },
   vrt: {
     appBinaryPath: './target/release/Stella (VRT)',
+    bundleIdentifier: 'com.emuni.stella.vrt',
     portRange: [4465, 4484],
     specs: [visualQaSpec],
     exclude: [],
   },
   scr: {
     appBinaryPath: './target/release/Stella (SCR)',
+    bundleIdentifier: 'com.emuni.stella.scr',
     portRange: [4485, 4504],
     specs: [readmeScreenshotSpec, visualQaSpec],
     exclude: [],
@@ -41,7 +44,14 @@ if (requestedMode !== 'e2e' && requestedMode !== 'vrt' && requestedMode !== 'scr
 }
 const testMode = requestedMode;
 const mode = testModes[requestedMode];
-const appBinaryPath = process.env.STELLA_TEST_APP_BINARY ?? mode.appBinaryPath;
+const expectedAppBinaryPath = resolve(mode.appBinaryPath);
+const configuredAppBinaryPath = process.env.STELLA_TEST_APP_BINARY;
+if (configuredAppBinaryPath && resolve(configuredAppBinaryPath) !== expectedAppBinaryPath) {
+  throw new Error(
+    `STELLA_TEST_APP_BINARY must be ${expectedAppBinaryPath} for ${testMode.toUpperCase()} tests.`,
+  );
+}
+const appBinaryPath = expectedAppBinaryPath;
 const isWorker = process.env.WDIO_WORKER_ID !== undefined;
 const isLauncher = process.argv.some((argument) => argument.endsWith('/wdio.js'));
 const portReservation =
@@ -94,9 +104,12 @@ export const config: WebdriverIO.Config = {
   before: async () => {
     const appName = appBinaryPath.split('/').at(-1);
     const { stdout } = await execFileAsync('/usr/bin/lsappinfo', ['-all', 'list']);
-    const app = stdout.split('\n---').find((entry) => entry.includes(`/target/release/${appName}`));
-    if (!app?.includes(`"LSDisplayName"="${appName}"`)) {
-      throw new Error(`${appName} did not launch with its dedicated application name.`);
+    const app = stdout.split('\n---').find((entry) => entry.includes(appBinaryPath));
+    if (
+      !app?.includes(`"LSDisplayName"="${appName}"`) ||
+      !app.includes(`"CFBundleIdentifier"="${mode.bundleIdentifier}"`)
+    ) {
+      throw new Error(`${appName} did not launch with its dedicated application identity.`);
     }
   },
   beforeSuite: async () => {

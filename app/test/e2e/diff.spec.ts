@@ -101,6 +101,7 @@ async function readTerminalAppearance() {
   return browser.execute(() => {
     const host = document.querySelector<HTMLElement>('.terminal-host');
     const xterm = host?.querySelector<HTMLElement>('[data-appearance-probe="terminal-appearance"]');
+    const composition = host?.querySelector<HTMLElement>('.composition-view');
     if (!host) return undefined;
     const expected = document.createElement('div');
     expected.style.cssText =
@@ -122,6 +123,12 @@ async function readTerminalAppearance() {
         fontFamily: expectedStyle.fontFamily,
         fontSize: expectedStyle.fontSize,
       },
+      composition: composition
+        ? {
+            backgroundColor: getComputedStyle(composition).backgroundColor,
+            color: getComputedStyle(composition).color,
+          }
+        : undefined,
       theme: document.documentElement.dataset.theme,
     };
     expected.remove();
@@ -209,6 +216,18 @@ async function readInitialTerminalGeometry(): Promise<InitialTerminalGeometry> {
       viewport: rect(viewport),
     };
   });
+}
+
+function terminalGeometryFits(geometry: InitialTerminalGeometry): boolean {
+  const { host, screen, canvas } = geometry;
+  if (!host || !screen || !canvas) return false;
+  return [screen, canvas].every(
+    (part) =>
+      part.top - host.top >= 6 &&
+      part.top - host.top <= 7 &&
+      host.right - part.right >= 0 &&
+      host.right - part.right <= 13,
+  );
 }
 
 // CodeMirrorの実寸確定後に行位置とフォーカスがそろうまで待つ。
@@ -977,7 +996,7 @@ describe('Diff', () => {
     await pushDialog.waitForDisplayed();
     await pushDialog.$('label=すべてのローカルタグをプッシュ').$('input').click();
     await pushDialog.$('button[type="submit"]').click();
-    await expect(pushDialog).not.toExist();
+    await pushDialog.waitForExist({ reverse: true, timeout: 20_000 });
 
     const localHead = (await runGit(repositoryPath, ['rev-parse', 'HEAD'])).trim();
     expect((await runGit(remotePath, ['rev-parse', 'refs/heads/main'])).trim()).toBe(localHead);
@@ -2442,6 +2461,125 @@ describe('Diff', () => {
     }
   });
 
+  it('keeps the terminal screen within the host after moving from right to bottom', async () => {
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- このテストのexpectを静的検査へ関連付ける。
+    const expectTerminalGeometry = (geometry: InitialTerminalGeometry): void => {
+      if (!geometry.host || !geometry.screen || !geometry.canvas)
+        throw new Error('The terminal screen geometry is missing.');
+      for (const part of [geometry.screen, geometry.canvas]) {
+        expect(part.top - geometry.host.top).toBeGreaterThanOrEqual(6);
+        expect(part.top - geometry.host.top).toBeLessThanOrEqual(7);
+        expect(geometry.host.right - part.right).toBeGreaterThanOrEqual(0);
+        expect(geometry.host.right - part.right).toBeLessThanOrEqual(13);
+      }
+    };
+
+    try {
+      await browser.keys(['Meta', 'j']);
+      await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+      await $('.terminal-host .xterm').waitForDisplayed({ timeout: 20_000 });
+
+      await $('button[aria-label="設定"]').click();
+      await $('button[data-settings-category="terminal"]').click();
+      await selectSetting('terminal-position', 'right');
+      await $('button[aria-label="変更差分"]').click();
+      await browser.waitUntil(
+        () =>
+          browser.execute(
+            () =>
+              document.querySelector('.terminal-panel')?.getAttribute('data-terminal-position') ===
+              'right',
+          ),
+        { timeout: 20_000, timeoutMsg: 'The terminal dock did not move to the right.' },
+      );
+      expectTerminalGeometry(await readInitialTerminalGeometry());
+
+      await $('button[aria-label="設定"]').click();
+      await $('button[data-settings-category="terminal"]').click();
+      await selectSetting('terminal-position', 'bottom');
+      await $('button[aria-label="変更差分"]').click();
+      await browser.waitUntil(
+        () =>
+          browser.execute(
+            () =>
+              document.querySelector('.terminal-panel')?.getAttribute('data-terminal-position') ===
+              'bottom',
+          ),
+        { timeout: 20_000, timeoutMsg: 'The terminal dock did not move to the bottom.' },
+      );
+      await browser.waitUntil(
+        async () => terminalGeometryFits(await readInitialTerminalGeometry()),
+        { timeout: 20_000, timeoutMsg: 'The terminal screen did not fit the bottom dock.' },
+      );
+      expectTerminalGeometry(await readInitialTerminalGeometry());
+      const hostScrollTop = await browser.execute(() => {
+        const host = document.querySelector<HTMLElement>('.terminal-host');
+        if (!host) throw new Error('The terminal host was not found.');
+        host.scrollTop = 495;
+        return host.scrollTop;
+      });
+      expect(hostScrollTop).toBe(0);
+    } finally {
+      const close = $('[data-terminal-close-id]');
+      if (await close.isExisting()) {
+        await close.click();
+        await browser.acceptAlert().catch(() => undefined);
+        await $('.terminal-panel').waitForExist({ reverse: true, timeout: 20_000 });
+      }
+    }
+  });
+
+  it('keeps Japanese IME composition within the terminal viewport', async () => {
+    try {
+      await browser.keys(['Meta', 'j']);
+      await $('.terminal-panel').waitForDisplayed({ timeout: 20_000 });
+      await $('.terminal-host .xterm').waitForDisplayed({ timeout: 20_000 });
+
+      const geometry = await browser.execute(() => {
+        const xterm = document.querySelector<HTMLElement>('.terminal-host .xterm');
+        const helpers = xterm?.querySelector<HTMLElement>('.xterm-helpers');
+        const composition = xterm?.querySelector<HTMLElement>('.composition-view');
+        const textarea = xterm?.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea');
+        if (!xterm || !helpers || !composition || !textarea) {
+          throw new Error('The terminal IME elements were not found.');
+        }
+
+        textarea.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        textarea.dispatchEvent(
+          new CompositionEvent('compositionupdate', {
+            bubbles: true,
+            data: 'あ'.repeat(200),
+          }),
+        );
+
+        const xtermBounds = xterm.getBoundingClientRect();
+        const helperBounds = helpers.getBoundingClientRect();
+        const compositionBounds = composition.getBoundingClientRect();
+        const textareaBounds = textarea.getBoundingClientRect();
+        textarea.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+        return {
+          compositionRight: compositionBounds.right,
+          helperRight: helperBounds.right,
+          helperWidth: helperBounds.width,
+          textareaRight: textareaBounds.right,
+          xtermRight: xtermBounds.right,
+        };
+      });
+
+      expect(geometry.helperWidth).toBeGreaterThan(0);
+      expect(geometry.helperRight).toBeLessThanOrEqual(geometry.xtermRight);
+      expect(geometry.compositionRight).toBeLessThanOrEqual(geometry.helperRight);
+      expect(geometry.textareaRight).toBeLessThanOrEqual(geometry.helperRight);
+    } finally {
+      const close = $('[data-terminal-close-id]');
+      if (await close.isExisting()) {
+        await close.click();
+        await browser.acceptAlert().catch(() => undefined);
+        await $('.terminal-panel').waitForExist({ reverse: true, timeout: 20_000 });
+      }
+    }
+  });
+
   it('starts the terminal at the fitted viewport size', async () => {
     await writeExecutableRepositoryFile(
       repositoryPath,
@@ -2518,9 +2656,11 @@ describe('Diff', () => {
     await writeExecutableRepositoryFile(
       repositoryPath,
       'exit-immediately.sh',
-      '#!/bin/sh\nexit 0\n',
+      '#!/bin/sh\nprintf "started\\n" >> exit-marker.txt\nexit 0\n',
     );
     const shellPath = join(repositoryPath, 'exit-immediately.sh');
+    const exitMarker = join(repositoryPath, 'exit-marker.txt');
+    await writeRepositoryFile(repositoryPath, 'exit-marker.txt', '');
     await resetApp({ language: 'ja', splitStageView: true });
     await browser.execute((nextShellPath) => {
       const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
@@ -2537,7 +2677,7 @@ describe('Diff', () => {
 
     await browser.keys(['Meta', 'j']);
     const panel = $('.terminal-panel');
-    await panel.waitForExist({ timeout: 20_000 });
+    await waitForFileLineCount(exitMarker, 1);
     await panel.waitForExist({ reverse: true, timeout: 20_000 });
     await expect(panel).not.toExist();
   });
@@ -2745,6 +2885,10 @@ describe('Diff', () => {
     expect(lightAppearance?.probePresent).toBe(true);
     expect(lightAppearance?.theme).toBe('light');
     expect(lightAppearance?.host).toEqual(lightAppearance?.expected);
+    expect(lightAppearance?.composition).toEqual({
+      backgroundColor: lightAppearance?.expected.backgroundColor,
+      color: lightAppearance?.expected.color,
+    });
     expect(lightAppearance?.host.fontFamily).toContain('Menlo');
     expect(Number.parseFloat(lightAppearance?.host.fontSize ?? '')).toBeCloseTo(15.6);
     await debugAt('terminal-appearance-light');
@@ -2759,6 +2903,10 @@ describe('Diff', () => {
     expect(darkAppearance?.probePresent).toBe(true);
     expect(darkAppearance?.theme).toBe('dark');
     expect(darkAppearance?.host).toEqual(darkAppearance?.expected);
+    expect(darkAppearance?.composition).toEqual({
+      backgroundColor: darkAppearance?.expected.backgroundColor,
+      color: darkAppearance?.expected.color,
+    });
     expect(darkAppearance?.host.fontFamily).toContain('Menlo');
     expect(Number.parseFloat(darkAppearance?.host.fontSize ?? '')).toBeCloseTo(15.6);
     await debugAt('terminal-appearance-dark');
