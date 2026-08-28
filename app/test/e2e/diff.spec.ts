@@ -2387,15 +2387,7 @@ describe('Diff', () => {
     const shellPath = join(repositoryPath, 'record-shift-enter.sh');
     const readyPath = join(repositoryPath, 'shift-enter-ready.txt');
     const bytePath = join(repositoryPath, 'shift-enter-byte.txt');
-    await resetApp({ language: 'ja', splitStageView: true });
-    await browser.execute((nextShellPath) => {
-      const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
-      preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
-      localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
-    }, shellPath);
-    await browser.refresh();
-    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
-    await installHeadlessAnimationDriver();
+    await resetApp({ language: 'ja', splitStageView: true, terminalShell: shellPath });
     await openRepository(repositoryPath);
 
     try {
@@ -2588,15 +2580,7 @@ describe('Diff', () => {
     );
     const shellPath = join(repositoryPath, 'record-initial-pty-size.sh');
     const recordedSize = join(repositoryPath, 'initial-pty-size.txt');
-    await resetApp({ language: 'ja', splitStageView: true });
-    await browser.execute((nextShellPath) => {
-      const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
-      preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
-      localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
-    }, shellPath);
-    await browser.refresh();
-    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
-    await installHeadlessAnimationDriver();
+    await resetApp({ language: 'ja', splitStageView: true, terminalShell: shellPath });
     await openRepository(repositoryPath);
     await writeRepositoryFile(repositoryPath, 'README.md', '# Stella E2E\n');
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
@@ -2661,15 +2645,7 @@ describe('Diff', () => {
     const shellPath = join(repositoryPath, 'exit-immediately.sh');
     const exitMarker = join(repositoryPath, 'exit-marker.txt');
     await writeRepositoryFile(repositoryPath, 'exit-marker.txt', '');
-    await resetApp({ language: 'ja', splitStageView: true });
-    await browser.execute((nextShellPath) => {
-      const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
-      preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
-      localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
-    }, shellPath);
-    await browser.refresh();
-    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
-    await installHeadlessAnimationDriver();
+    await resetApp({ language: 'ja', splitStageView: true, terminalShell: shellPath });
     await openRepository(repositoryPath);
     await writeRepositoryFile(repositoryPath, 'README.md', '# Stella E2E\n');
     await browser.execute(() => window.dispatchEvent(new Event('focus')));
@@ -2692,11 +2668,10 @@ describe('Diff', () => {
     const startRecords = join(repositoryPath, 'restored-terminal-starts.txt');
     const firstTerminalId = 'restored-first-terminal';
     const secondTerminalId = 'restored-second-terminal';
-    await resetApp({ language: 'ja', splitStageView: true });
+    await resetApp({ language: 'ja', splitStageView: true, terminalShell: shellPath });
     await browser.execute(
-      ({ nextShellPath, path, first, second }) => {
+      ({ path, first, second }) => {
         const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
-        preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
         preferences.repositoryTerminals = {
           [path]: {
             sessions: [{ terminalId: first }, { terminalId: second }],
@@ -2708,7 +2683,6 @@ describe('Diff', () => {
         localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
       },
       {
-        nextShellPath: shellPath,
         path: repositoryPath,
         first: firstTerminalId,
         second: secondTerminalId,
@@ -2774,15 +2748,7 @@ describe('Diff', () => {
     let shellProcessGroup: number | undefined;
     let foregroundProcessGroup: number | undefined;
     let processGroupsClosed = false;
-    await resetApp({ language: 'ja', splitStageView: true });
-    await browser.execute((nextShellPath) => {
-      const preferences = JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}');
-      preferences.terminal = { position: 'bottom', scrollback: 10000, shell: nextShellPath };
-      localStorage.setItem('stella.preferences.v1', JSON.stringify(preferences));
-    }, shellPath);
-    await browser.refresh();
-    await $('[data-testid="app-shell"]').waitForDisplayed({ timeout: 20_000 });
-    await installHeadlessAnimationDriver();
+    await resetApp({ language: 'ja', splitStageView: true, terminalShell: shellPath });
     await openRepository(repositoryPath);
     await writeRepositoryFile(repositoryPath, 'README.md', '# Stella E2E\n');
     await browser.execute(() => window.dispatchEvent(new Event('focus')));

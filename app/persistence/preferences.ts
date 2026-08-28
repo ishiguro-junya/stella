@@ -35,6 +35,7 @@ export type TerminalDisplay = 'single' | 'split';
 export type TerminalScrollback = 1000 | 5000 | 10000 | 50000;
 
 export interface TerminalPreferences {
+  openOnRepositoryOpen: boolean;
   position: TerminalPosition;
   display: TerminalDisplay;
   shell: string;
@@ -127,6 +128,7 @@ export const DEFAULT_PREFERENCES: StellaPreferences = {
   },
   commitDrafts: {},
   terminal: {
+    openOnRepositoryOpen: true,
     position: 'bottom',
     display: 'split',
     shell: '',
@@ -269,6 +271,10 @@ function terminalPreferences(value: unknown): TerminalPreferences {
   const shell =
     typeof source.shell === 'string' && source.shell.startsWith('/') ? source.shell : '';
   return {
+    openOnRepositoryOpen:
+      typeof source.openOnRepositoryOpen === 'boolean'
+        ? source.openOnRepositoryOpen
+        : DEFAULT_PREFERENCES.terminal.openOnRepositoryOpen,
     position: isTerminalPosition(source.position)
       ? source.position
       : DEFAULT_PREFERENCES.terminal.position,

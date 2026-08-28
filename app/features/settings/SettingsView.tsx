@@ -863,6 +863,28 @@ export function SettingsView({
               {t('settingsCategoryTerminal')}
             </h2>
             <div className="settings-panel">
+              <section className="settings-row" aria-labelledby="terminal-auto-open-title">
+                <div className="settings-row-copy">
+                  <h3 id="terminal-auto-open-title">{t('terminalAutoOpenTitle')}</h3>
+                  <p id="terminal-auto-open-description">{t('terminalAutoOpenDescription')}</p>
+                </div>
+                <SelectControl
+                  className="settings-select"
+                  name="terminal-auto-open"
+                  value={terminal.openOnRepositoryOpen ? 'enabled' : 'disabled'}
+                  aria-labelledby="terminal-auto-open-title"
+                  aria-describedby="terminal-auto-open-description"
+                  onChange={(event) =>
+                    onTerminalChange({
+                      ...terminal,
+                      openOnRepositoryOpen: event.currentTarget.value === 'enabled',
+                    })
+                  }
+                >
+                  <option value="enabled">{t('terminalAutoOpenEnabled')}</option>
+                  <option value="disabled">{t('terminalAutoOpenDisabled')}</option>
+                </SelectControl>
+              </section>
               <section className="settings-row" aria-labelledby="terminal-position-title">
                 <div className="settings-row-copy">
                   <h3 id="terminal-position-title">{t('terminalPositionTitle')}</h3>

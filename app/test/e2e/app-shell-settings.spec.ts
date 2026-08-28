@@ -335,7 +335,8 @@ describe('App shell and Settings', () => {
     ).toBe(true);
   });
 
-  it('uses the native login shell and persists terminal placement and display settings', async () => {
+  it('uses the native login shell and persists terminal auto-open, placement, and display settings', async () => {
+    await resetApp({ language: 'ja', terminalOpenOnRepositoryOpen: true });
     await $('.titlebar-actions button[aria-label="設定"]').click();
     await openSettingsCategory('terminal');
     const terminalShell = $('input[name="terminal-shell"]');
@@ -359,6 +360,7 @@ describe('App shell and Settings', () => {
       };
     });
     expect(terminalSettings.headings).toEqual([
+      'ターミナルを自動で開く',
       'ターミナルの配置',
       'ターミナルの表示形式',
       'スクロールバック',
@@ -367,6 +369,17 @@ describe('App shell and Settings', () => {
     ]);
     expect(terminalSettings.hasLegacyControls).toBe(false);
     expect(terminalSettings.hasPlaceholder).toBe(false);
+    await expect($('select[name="terminal-auto-open"]')).toHaveValue('enabled');
+    await selectSetting('terminal-auto-open', 'disabled');
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(
+          () =>
+            JSON.parse(localStorage.getItem('stella.preferences.v1') ?? '{}').terminal
+              ?.openOnRepositoryOpen,
+        )) === false,
+      { timeoutMsg: 'The terminal auto-open setting was not saved.' },
+    );
     await expect($('select[name="terminal-display"]')).toHaveValue('split');
     await selectSetting('terminal-display', 'single');
     await browser.waitUntil(
@@ -440,6 +453,37 @@ describe('App shell and Settings', () => {
       { timeoutMsg: 'Clearing the terminal shell did not restore and save the login shell.' },
     );
     await expect(terminalShell).toHaveValue(initialShell);
+  });
+
+  it('auto-opens the terminal for a locally opened repository when enabled', async () => {
+    const repositoryPath = await createEmptyRepository('terminal-auto-open');
+    const panel = $('.terminal-panel');
+    try {
+      await resetApp({ language: 'ja', terminalOpenOnRepositoryOpen: true });
+      await openRepository(repositoryPath);
+      await panel.waitForDisplayed({ timeout: 20_000 });
+      await expect(panel).toBeDisplayed();
+
+      await $('[data-terminal-close-id]').click();
+      await browser.acceptAlert().catch(() => undefined);
+      await panel.waitForExist({ reverse: true, timeout: 20_000 });
+    } finally {
+      if (await panel.isExisting()) {
+        const input = $('.terminal-host .xterm-helper-textarea');
+        if (await input.isExisting()) {
+          await input.click();
+          await browser.keys(['e', 'x', 'i', 't', 'Enter']);
+        }
+        await panel.waitForExist({ reverse: true, timeout: 20_000 }).catch(async () => {
+          const close = $('[data-terminal-close-id]');
+          if (!(await close.isExisting())) return;
+          await close.click();
+          await browser.acceptAlert().catch(() => undefined);
+          await panel.waitForExist({ reverse: true, timeout: 20_000 });
+        });
+      }
+      await removeFixture(repositoryPath);
+    }
   });
 
   it('opens Settings and applies language, appearance, Commit, stage, and toolchain settings', async () => {

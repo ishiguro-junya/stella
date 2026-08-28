@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -583,6 +584,7 @@ export function App({
   );
   const restoreStartedRef = useRef(false);
   const nativeWindowShownRef = useRef(false);
+  const previousSelectedRepoPathRef = useRef<string | undefined>(undefined);
   const repo = selectedRepo(workspace);
   const selectedRepoPath = repo?.path;
   const startupRestorePending =
@@ -1080,6 +1082,29 @@ export function App({
         : { ...current, lastSelectedRepoPath: selectedRepoPath },
     );
   }, [registeredPaths, selectedRepoPath]);
+
+  useLayoutEffect(() => {
+    const previousPath = previousSelectedRepoPathRef.current;
+    previousSelectedRepoPathRef.current = selectedRepoPath;
+    if (
+      !selectedRepoPath ||
+      selectedRepoPath === previousPath ||
+      !terminalPreferences.openOnRepositoryOpen
+    )
+      return;
+
+    if (!repositoryTerminalsRef.current[selectedRepoPath]) {
+      const nextTerminals = {
+        ...repositoryTerminalsRef.current,
+        [selectedRepoPath]: createTerminalState(),
+      };
+      repositoryTerminalsRef.current = nextTerminals;
+      setRepositoryTerminals(nextTerminals);
+    }
+    setTerminalOpenPaths((current) =>
+      current[selectedRepoPath] ? current : { ...current, [selectedRepoPath]: true },
+    );
+  }, [selectedRepoPath, terminalPreferences.openOnRepositoryOpen]);
 
   useEffect(() => {
     updatePreferences((current) => ({

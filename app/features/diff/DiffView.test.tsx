@@ -1540,6 +1540,7 @@ rename to new.png
           splitRatios: {},
         }}
         terminalPreferences={{
+          openOnRepositoryOpen: true,
           position: 'right',
           display: 'split',
           shell: '/bin/zsh',

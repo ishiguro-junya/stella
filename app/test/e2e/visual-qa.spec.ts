@@ -628,6 +628,21 @@ done
     });
   });
 
+  it('ターミナル設定の自動表示を視覚確認用に撮影する', async function () {
+    await withVisualRepository(async (_repository, appearance) => {
+      await $('.titlebar-actions button:last-child').click();
+      await $('button[data-settings-category="terminal"]').click();
+      await expect($('select[name="terminal-auto-open"]')).toHaveValue('disabled');
+      await selectSetting('terminal-auto-open', 'enabled');
+      await debugAt(`settings-terminal-auto-open-${appearance}`);
+      await saveScreenshot(
+        visualQaDirectory,
+        appearance,
+        join('settings', 'terminal', 'auto-open.png'),
+      );
+    });
+  });
+
   it('活動を視覚確認用に撮影する', async function () {
     await withVisualRepository(async ({ currentPath }, appearance) => {
       // 基底フィクスチャの日付に時計を固定し、撮影時刻による画像差分を防ぐ。

@@ -53,6 +53,7 @@ describe('SettingsView', () => {
       editorLineWrapping: false,
       editorWrapColumn: 120,
       terminal: {
+        openOnRepositoryOpen: true,
         position: 'bottom',
         display: 'split',
         shell: '/bin/zsh',
@@ -404,9 +405,33 @@ describe('SettingsView', () => {
     await user.click(terminalButton);
     expect(
       screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
-    ).toEqual(['Terminal Placement', 'Terminal Display', 'Scrollback', 'Shell', 'Startup Script']);
+    ).toEqual([
+      'Open Terminal Automatically',
+      'Terminal Placement',
+      'Terminal Display',
+      'Scrollback',
+      'Shell',
+      'Startup Script',
+    ]);
+    expect(screen.getByRole('combobox', { name: 'Open Terminal Automatically' })).toHaveValue(
+      'enabled',
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Open Terminal Automatically' }),
+      'disabled',
+    );
+    expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      openOnRepositoryOpen: false,
+      position: 'bottom',
+      display: 'split',
+      shell: '/bin/zsh',
+      startupScript: '',
+      scrollback: 10000,
+    });
+    handlers.onTerminalChange.mockClear();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Terminal Display' }), 'single');
     expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      openOnRepositoryOpen: true,
       position: 'bottom',
       display: 'single',
       shell: '/bin/zsh',
@@ -426,6 +451,7 @@ describe('SettingsView', () => {
     await user.clear(terminalShell);
     await user.tab();
     expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      openOnRepositoryOpen: true,
       position: 'bottom',
       display: 'split',
       shell: '',
@@ -435,6 +461,7 @@ describe('SettingsView', () => {
     await user.type(terminalShell, '/bin/bash');
     await user.keyboard('{Enter}');
     expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      openOnRepositoryOpen: true,
       position: 'bottom',
       display: 'split',
       shell: '/bin/bash',
@@ -445,6 +472,7 @@ describe('SettingsView', () => {
     expect(startupScript).not.toHaveAttribute('placeholder');
     fireEvent.change(startupScript, { target: { value: 'source .envrc' } });
     expect(settingsProps.onTerminalChange).toHaveBeenCalledWith({
+      openOnRepositoryOpen: true,
       position: 'bottom',
       display: 'split',
       shell: '/bin/zsh',

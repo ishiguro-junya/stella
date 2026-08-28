@@ -800,7 +800,7 @@ describe('App repository attach', () => {
     await user.click(diff);
     expect(diff).toHaveAttribute('aria-current', 'page');
     expectOnlyCurrentDestination(diff);
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab')).toBeInTheDocument();
     const closeSidebar = screen.getByRole('button', { name: 'Close Sidebar' });
     expect(closeSidebar.closest('.window-header-leading')).toBeInTheDocument();
     expect(document.querySelector('.diff-list-footer .sidebar-toggle-button')).toBeNull();
@@ -1183,6 +1183,48 @@ describe('App repository attach', () => {
     expect(within(form).getByRole('button', { name: 'Add Repository' })).toBeEnabled();
   });
 
+  it('prepares the cloned repository terminal without starting it until Diff opens', async () => {
+    const user = userEvent.setup();
+    const repo = repoSnapshot({ repoId: 'cloned-terminal', path: '/tmp/cloned-terminal' });
+    writePreferences(DEFAULT_PREFERENCES);
+    tauriCoreMock.invoke.mockImplementation(async (command) =>
+      command === 'terminal_start' ? 'cloned-terminal-session' : undefined,
+    );
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async () => ({
+        repos: [repo],
+        selectedRepoId: repo.repoId,
+        activities: [],
+      })),
+      query: vi.fn<WorkspaceAdapter['query']>(async () => ({ kind: 'activity', entries: [] })),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(<App adapter={adapter} directoryPicker={async () => '/tmp'} />);
+
+    await user.click(screen.getByRole('button', { name: 'Add Repository' }));
+    await user.type(screen.getByRole('textbox', { name: 'Repository name' }), 'cloned-terminal');
+    await user.type(
+      screen.getByRole('textbox', { name: 'Repository URL' }),
+      'https://example.com/cloned-terminal.git',
+    );
+    await user.click(addRepositorySubmitButton());
+
+    expect(await screen.findByRole('heading', { name: 'Activity' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Terminal' })).not.toBeInTheDocument();
+    expect(tauriCoreMock.invoke).not.toHaveBeenCalledWith('terminal_start', expect.anything());
+    await waitFor(() => expect(readPreferences().repositoryTerminals[repo.path]).toBeDefined());
+
+    await user.click(screen.getByRole('button', { name: 'Diff' }));
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeVisible();
+  });
+
   it('tracks only the new matching activity and keeps a failed Fetch in the progress dialog', async () => {
     const user = userEvent.setup();
     const repo = repoSnapshot();
@@ -1461,7 +1503,7 @@ describe('App repository attach', () => {
     const history = screen.getByRole('button', { name: 'History' });
     expect(diff.closest('.window-header-content')).toBeInTheDocument();
     expect(history.closest('.window-header-content')).toBeInTheDocument();
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab')).toBeInTheDocument();
 
     await user.click(history);
     expect(history).toHaveFocus();
@@ -1598,10 +1640,82 @@ describe('App repository attach', () => {
     await waitFor(() => expect(readPreferences().lastSelectedRepoPath).toBe(second.path));
   });
 
+  it('auto-opens terminal on repository changes without reopening it for same-repository navigation', async () => {
+    const user = userEvent.setup();
+    const first = repoSnapshot({ repoId: 'first', path: '/tmp/first-auto-terminal' });
+    const second = repoSnapshot({ repoId: 'second', path: '/tmp/second-auto-terminal' });
+    const adapter: WorkspaceAdapter = {
+      attach: vi.fn<WorkspaceAdapter['attach']>(async (request) => {
+        const repo = request.kind !== 'clone' && request.path === second.path ? second : first;
+        return { repos: [repo], selectedRepoId: repo.repoId, activities: [] };
+      }),
+      query: vi.fn<WorkspaceAdapter['query']>(async (request) =>
+        request.kind === 'repositoryAvailability'
+          ? {
+              kind: 'repositoryAvailability' as const,
+              path: request.path,
+              availability: 'available',
+            }
+          : { kind: 'activity' as const, entries: [] },
+      ),
+      preview: vi.fn<WorkspaceAdapter['preview']>(async () => {
+        throw new Error('unused');
+      }),
+      execute: vi.fn<WorkspaceAdapter['execute']>(async () => {
+        throw new Error('unused');
+      }),
+      cancel: vi.fn<WorkspaceAdapter['cancel']>(async () => undefined),
+      subscribe: vi.fn<WorkspaceAdapter['subscribe']>(async () => () => undefined),
+    };
+    render(<App adapter={adapter} />);
+
+    await user.click(screen.getByRole('button', { name: 'Add Repository' }));
+    await enterRepositoryPath(user, first.path);
+    await user.click(addRepositorySubmitButton());
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Close terminal' }));
+    await user.click(screen.getByRole('button', { name: 'History' }));
+    await screen.findByRole('separator', { name: 'History list width' });
+    await user.click(screen.getByRole('button', { name: 'Diff' }));
+    await screen.findByRole('separator', { name: 'Diff list width' });
+    expect(screen.queryByRole('region', { name: 'Terminal' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Repository' }));
+    await user.click(screen.getByRole('button', { name: 'Add Repository' }));
+    await enterRepositoryPath(user, second.path);
+    await user.click(addRepositorySubmitButton());
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Close terminal' }));
+    await user.click(screen.getByRole('button', { name: 'Repository' }));
+    await user.dblClick(
+      screen.getByRole('option', { name: 'first-auto-terminal/tmp/first-auto-terminal' }),
+    );
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Close terminal' }));
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Terminal' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Open Terminal Automatically' }),
+      'disabled',
+    );
+    await user.click(screen.getByRole('button', { name: 'Repository' }));
+    await user.dblClick(
+      screen.getByRole('option', { name: 'second-auto-terminal/tmp/second-auto-terminal' }),
+    );
+    await screen.findByRole('separator', { name: 'Diff list width' });
+    expect(screen.queryByRole('region', { name: 'Terminal' })).not.toBeInTheDocument();
+  });
+
   it('restores the saved available repository with OpenExisting and shows Diff once', async () => {
     Object.defineProperty(globalThis, '__TAURI_INTERNALS__', { configurable: true, value: {} });
     tauriWindowMock.show.mockClear();
     const repo = repoSnapshot({ path: '/tmp/restored-stella' });
+    tauriWindowMock.show.mockImplementationOnce(async () => {
+      expect(screen.getByRole('region', { name: 'Terminal' })).toBeVisible();
+    });
     let resolveAvailability!: (availability: RepositoryAvailability) => void;
     writePreferences({
       ...DEFAULT_PREFERENCES,
@@ -2754,6 +2868,8 @@ describe('App repository attach', () => {
     await enterRepositoryPath(user, repo.path);
     await user.click(addRepositorySubmitButton());
     await screen.findByRole('button', { name: /Current repository stella/u });
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Close terminal' }));
 
     fireEvent.keyDown(window, { key: 'j', metaKey: true });
     expect(await screen.findByRole('region', { name: 'Terminal' })).toBeVisible();

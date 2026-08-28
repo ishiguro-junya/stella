@@ -52,6 +52,7 @@ const mocks = vi.hoisted(() => ({
   }>,
 }));
 const terminalPreferences = {
+  openOnRepositoryOpen: true,
   position: 'bottom' as const,
   shell: '/bin/zsh',
   startupScript: '',

@@ -160,6 +160,8 @@ interface ResetAppOptions {
   editorLineWrapping?: boolean;
   editorWrapColumn?: number;
   branchNamePrefix?: string;
+  terminalOpenOnRepositoryOpen?: boolean;
+  terminalShell?: string;
   registeredRepoPaths?: string[];
 }
 
@@ -212,6 +214,15 @@ export async function resetApp(options: ResetAppOptions = {}): Promise<void> {
     editorLineWrapping: options.editorLineWrapping ?? false,
     editorWrapColumn: options.editorWrapColumn ?? 120,
     branchNamePrefix: options.branchNamePrefix ?? 'feature/',
+    terminal: {
+      openOnRepositoryOpen: options.terminalOpenOnRepositoryOpen ?? false,
+      position: 'bottom',
+      display: 'split',
+      shell: options.terminalShell ?? '',
+      startupScript: '',
+      scrollback: 10000,
+    },
+    repositoryTerminals: {},
     registeredRepoPaths: options.registeredRepoPaths ?? [],
     repositoryNames: {},
     paneWidths: {

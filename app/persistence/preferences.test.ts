@@ -186,6 +186,7 @@ describe('appearance preferences', () => {
 
     const preferences = readPreferences();
     expect(preferences.terminal).toEqual({
+      openOnRepositoryOpen: true,
       position: 'right',
       display: 'split',
       shell: '',
@@ -194,6 +195,7 @@ describe('appearance preferences', () => {
     });
     writePreferences(preferences);
     expect(JSON.parse(localStorage.getItem('stella.preferences.v1')!).terminal).toEqual({
+      openOnRepositoryOpen: true,
       position: 'right',
       display: 'split',
       shell: '',
@@ -230,6 +232,31 @@ describe('appearance preferences', () => {
       }),
     );
     expect(readPreferences().terminal.display).toBe('single');
+  });
+
+  it('defaults missing or invalid terminal auto-open preferences to enabled and preserves disabled', () => {
+    expect(DEFAULT_PREFERENCES.terminal.openOnRepositoryOpen).toBe(true);
+
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({ ...DEFAULT_PREFERENCES, terminal: { position: 'bottom' } }),
+    );
+    expect(readPreferences().terminal.openOnRepositoryOpen).toBe(true);
+
+    localStorage.setItem(
+      'stella.preferences.v1',
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        terminal: { ...DEFAULT_PREFERENCES.terminal, openOnRepositoryOpen: 'yes' },
+      }),
+    );
+    expect(readPreferences().terminal.openOnRepositoryOpen).toBe(true);
+
+    writePreferences({
+      ...DEFAULT_PREFERENCES,
+      terminal: { ...DEFAULT_PREFERENCES.terminal, openOnRepositoryOpen: false },
+    });
+    expect(readPreferences().terminal.openOnRepositoryOpen).toBe(false);
   });
 
   it('defaults missing or invalid terminal positions to bottom and preserves right', () => {
