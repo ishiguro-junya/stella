@@ -24,12 +24,14 @@ GitHubの`release` Environmentに必須レビュー担当者を設定します�
 ## 公開する
 
 Actionsの「Release」を開き、`main`を選んで、先頭の`v`を含まないSemVerを入力して実行します。  
-対象SHAで成功した`ci.yml`のフルCIを確認した後、`release` Environmentの承認を待ってから公開を開始します。  
-バージョン形式、`main`、タグとGitHub Releaseの重複、対象SHAのCIが確認できない場合は公開前に失敗します。  
+変更を提出する前のローカル検査は[テスト](testing.md)に従います。  
+その後、`release` Environmentの承認を待ってから公開を開始します。  
+バージョン形式、`main`、タグとGitHub Releaseの重複、対象SHAと`origin/main`の不一致、または作業ツリーの変更がある場合は公開前に失敗します。  
 
 ワークフローは署名付きアプリ、ZIP、Updater archive、署名、同梱Git archiveを作成し、アプリのバージョン、Bundle ID、arm64、同梱ツール、アドホック署名を検査します。  
 前回の`v*`タグ以降のコミット件名からリリースノートを作成し、Cask更新コミットは含めません。  
 4つの成果物を含む下書きReleaseを確認して公開し、プレリリースでは`updater-prerelease`だけ、安定版では両方の更新フィードを置き換えます。  
+公開直後に、GitHub Releaseの公開状態、プレリリース状態、4成果物の名前とSHA-256、更新フィードの`latest.json`がローカル成果物と一致することを確認します。  
 最後にCaskを更新して`main`へプッシュし、Homebrew Cask検証の成功まで待ちます。  
 
 ## 失敗した場合

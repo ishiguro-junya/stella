@@ -244,6 +244,57 @@ jobs:
             gh release upload updater-stable "$manifest" --repo "$REPOSITORY" --clobber
           fi
 
+      - name: Verify published release and update feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          published_release="$release_dir/published-release.json"
+          gh release view "$TAG" \
+            --repo "$REPOSITORY" \
+            --json isDraft,isPrerelease,assets > "$published_release"
+
+          prerelease=false
+          if [[ "$VERSION" == *-* ]]; then prerelease=true; fi
+          jq -e \
+            --argjson prerelease "$prerelease" \
+            --arg archive "$(basename "$archive")" \
+            --arg archive_digest "sha256:$(shasum -a 256 "$archive" | awk '{print $1}')" \
+            --arg updater_archive "$(basename "$updater_archive")" \
+            --arg updater_archive_digest "sha256:$(shasum -a 256 "$updater_archive" | awk '{print $1}')" \
+            --arg updater_signature "$(basename "$updater_signature")" \
+            --arg updater_signature_digest "sha256:$(shasum -a 256 "$updater_signature" | awk '{print $1}')" \
+            --arg git_source "$(basename "$git_source")" \
+            --arg git_source_digest "sha256:$(shasum -a 256 "$git_source" | awk '{print $1}')" \
+            '.isDraft == false
+              and .isPrerelease == $prerelease
+              and ([.assets[] | {name, digest}] | sort_by(.name)) ==
+                ([
+                  {name: $archive, digest: $archive_digest},
+                  {name: $updater_archive, digest: $updater_archive_digest},
+                  {name: $updater_signature, digest: $updater_signature_digest},
+                  {name: $git_source, digest: $git_source_digest}
+                ] | sort_by(.name))' \
+            "$published_release" >/dev/null
+
+          prerelease_feed="$release_dir/updater-prerelease"
+          gh release download updater-prerelease \
+            --repo "$REPOSITORY" \
+            --pattern latest.json \
+            --dir "$prerelease_feed" \
+            --clobber
+          cmp -s "$manifest" "$prerelease_feed/latest.json"
+
+          if [[ "$VERSION" != *-* ]]; then
+            stable_feed="$release_dir/updater-stable"
+            gh release download updater-stable \
+              --repo "$REPOSITORY" \
+              --pattern latest.json \
+              --dir "$stable_feed" \
+              --clobber
+            cmp -s "$manifest" "$stable_feed/latest.json"
+          fi
+
       - name: Publish Cask and wait for verification
         env:
           GH_TOKEN: ${{ github.token }}
