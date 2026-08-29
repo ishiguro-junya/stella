@@ -9,9 +9,13 @@ const names = {
   e2e: 'Stella (E2E)',
   vrt: 'Stella (VRT)',
   scr: 'Stella (SCR)',
+  ci: 'Stella (CI)',
 } as const;
-if ((mode !== 'dev' && mode !== 'e2e' && mode !== 'vrt' && mode !== 'scr') || !source) {
-  throw new Error('Usage: mode-app.mts <dev|e2e|vrt|scr> <executable> [...args]');
+if (
+  (mode !== 'dev' && mode !== 'e2e' && mode !== 'vrt' && mode !== 'scr' && mode !== 'ci') ||
+  !source
+) {
+  throw new Error('Usage: mode-app.mts <dev|e2e|vrt|scr|ci> <executable> [...args]');
 }
 
 const name = names[mode];
@@ -41,7 +45,7 @@ if (mode === 'dev') {
 } else {
   const command = process.argv[4];
   if (!command) {
-    throw new Error('Build command is required for e2e, vrt, and scr modes.');
+    throw new Error('Build command is required for e2e, vrt, scr, and ci modes.');
   }
   process.exitCode = await run(command, process.argv.slice(5));
   if (process.exitCode === 0) await linkExecutable();

@@ -499,6 +499,7 @@ mod tests {
             "Stella (E2E)",
             "Stella (VRT)",
             "Stella (SCR)",
+            "Stella (CI)",
         ] {
             let mode_metadata = about_metadata(
                 name,

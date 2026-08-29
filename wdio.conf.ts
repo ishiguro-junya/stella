@@ -37,6 +37,10 @@ const testModes = {
     exclude: [],
   },
 } as const;
+const ciIdentity = {
+  appBinaryPath: './target/release/Stella (CI)',
+  bundleIdentifier: 'com.emuni.stella.ci',
+} as const;
 
 const requestedMode = process.env.STELLA_TEST_MODE ?? 'e2e';
 if (requestedMode !== 'e2e' && requestedMode !== 'vrt' && requestedMode !== 'scr') {
@@ -44,7 +48,8 @@ if (requestedMode !== 'e2e' && requestedMode !== 'vrt' && requestedMode !== 'scr
 }
 const testMode = requestedMode;
 const mode = testModes[requestedMode];
-const expectedAppBinaryPath = resolve(mode.appBinaryPath);
+const appIdentity = process.env.STELLA_CI_APP === 'true' ? ciIdentity : mode;
+const expectedAppBinaryPath = resolve(appIdentity.appBinaryPath);
 const configuredAppBinaryPath = process.env.STELLA_TEST_APP_BINARY;
 if (configuredAppBinaryPath && resolve(configuredAppBinaryPath) !== expectedAppBinaryPath) {
   throw new Error(
@@ -107,7 +112,7 @@ export const config: WebdriverIO.Config = {
     const app = stdout.split('\n---').find((entry) => entry.includes(appBinaryPath));
     if (
       !app?.includes(`"LSDisplayName"="${appName}"`) ||
-      !app.includes(`"CFBundleIdentifier"="${mode.bundleIdentifier}"`)
+      !app.includes(`"CFBundleIdentifier"="${appIdentity.bundleIdentifier}"`)
     ) {
       throw new Error(`${appName} did not launch with its dedicated application identity.`);
     }

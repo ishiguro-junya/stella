@@ -45,9 +45,9 @@ run = [
   "mise run typecheck",
   "mise run security",
   '''if [ "${usage_smoke:-false}" = "true" ]; then
-    mise run test --smoke
+    STELLA_CI_APP=true mise run test --smoke
   else
-    mise run test
+    STELLA_CI_APP=true mise run test
   fi''',
 ]
 
@@ -176,7 +176,13 @@ arg "[wdio_args]" var=#true double_dash="required"
 run = [
   '''if [ -z "${STELLA_TEST_APP_BINARY:-}" ]; then
     node --import tsx scripts/native-slot.mts --app true
-    VITE_E2E=true node --import tsx scripts/native-slot.mts node --import tsx scripts/mode-app.mts e2e target/release/stella pnpm exec tauri build --no-bundle --features e2e --config app/native/tauri.e2e.conf.json
+    mode=e2e
+    app_config='{"productName":"Stella (E2E)","identifier":"com.emuni.stella.e2e"}'
+    if [ "${STELLA_CI_APP:-false}" = "true" ]; then
+      mode=ci
+      app_config='{"productName":"Stella (CI)","identifier":"com.emuni.stella.ci"}'
+    fi
+    VITE_E2E=true node --import tsx scripts/native-slot.mts node --import tsx scripts/mode-app.mts "$mode" target/release/stella pnpm exec tauri build --no-bundle --features e2e --config app/native/tauri.e2e.conf.json --config "$app_config"
   fi''',
   '''
   eval "set -- ${usage_wdio_args-}"
@@ -207,7 +213,13 @@ run = [
   ''',
   '''if [ -z "${STELLA_TEST_APP_BINARY:-}" ]; then
     node --import tsx scripts/native-slot.mts --app true
-    VITE_E2E=true VITE_VISUAL_REGRESSION=true node --import tsx scripts/native-slot.mts node --import tsx scripts/mode-app.mts vrt target/release/stella pnpm exec tauri build --no-bundle --features e2e --config app/native/tauri.e2e.conf.json --config '{"productName":"Stella (VRT)","identifier":"com.emuni.stella.vrt"}'
+    mode=vrt
+    app_config='{"productName":"Stella (VRT)","identifier":"com.emuni.stella.vrt"}'
+    if [ "${STELLA_CI_APP:-false}" = "true" ]; then
+      mode=ci
+      app_config='{"productName":"Stella (CI)","identifier":"com.emuni.stella.ci"}'
+    fi
+    VITE_E2E=true VITE_VISUAL_REGRESSION=true node --import tsx scripts/native-slot.mts node --import tsx scripts/mode-app.mts "$mode" target/release/stella pnpm exec tauri build --no-bundle --features e2e --config app/native/tauri.e2e.conf.json --config "$app_config"
   fi''',
   '''eval "set -- ${usage_wdio_args-}"
   focused=$(node --import tsx scripts/visual-regression-options.mts false "$@")
