@@ -8,5 +8,6 @@ commit-msg:
 
 pre-push:
   commands:
-    ci:
-      run: mise run ci --smoke
+    verify:
+      run: node --import tsx scripts/push-verification.mts check
+      use_stdin: true

@@ -22,6 +22,8 @@ When a development or test app was launched, require evidence that no conflictin
 For terminal rendering repairs, reconcile the real interactive-CLI comparison, deterministic VRT comparison, and task-owned process cleanup evidence.  
 Only when security is affected, reconcile implementation, checks, static review, and documentation against the recorded classification and each applicable guarantee.  
 Never pass unresolved findings, failed checks, relevant warnings, missing evidence, specification drift, or documentation drift.  
+Keep the review status `BLOCKED` when a required check remains unresolved, including when the user authorizes publication under an exception.  
+Treat a publication exception as a separate release decision and require its recorded scope, successful checks, remaining risk, and explicit user approval.  
 Reconcile causal evidence supplied by the debugger, but do not restart diagnosis during final review.  
 Do not run test commands or edit files.  
 If given `tmp/sdd/<task>/state.md`, leave it unchanged and return results to the parent agent.  

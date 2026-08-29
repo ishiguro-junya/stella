@@ -22,7 +22,9 @@ const mocks = vi.hoisted(() => ({
   onTerminalConstruct: undefined as (() => void) | undefined,
   onWebglImport: undefined as (() => void) | undefined,
   onWebglLoad: undefined as (() => void) | undefined,
+  webglContextLossHandlers: [] as Array<() => void>,
   webglImportPromise: undefined as Promise<void> | undefined,
+  webglLoadError: undefined as Error | undefined,
   webglAddons: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
   invoke: vi.fn<(command: string, arguments_: Record<string, unknown>) => Promise<unknown>>(),
   isTauri: vi.fn<() => boolean>(),
@@ -119,8 +121,10 @@ vi.mock('@xterm/xterm', () => ({
         addon !== null &&
         'isWebglAddon' in addon &&
         addon.isWebglAddon === true
-      )
+      ) {
+        if (mocks.webglLoadError) throw mocks.webglLoadError;
         mocks.onWebglLoad?.();
+      }
     });
     onData = vi.fn<(handler: (data: string) => void) => void>((handler) => {
       mocks.inputHandlers.push(handler);
@@ -202,7 +206,9 @@ vi.mock('@xterm/addon-webgl', async () => {
     WebglAddon: class {
       dispose = vi.fn<() => void>();
       isWebglAddon = true;
-      onContextLoss = vi.fn<(listener: () => void) => void>();
+      onContextLoss = vi.fn<(listener: () => void) => void>((listener) => {
+        mocks.webglContextLossHandlers.push(listener);
+      });
 
       constructor() {
         mocks.webglAddons.push(this);
@@ -407,7 +413,9 @@ afterEach(() => {
   mocks.onTerminalConstruct = undefined;
   mocks.onWebglImport = undefined;
   mocks.onWebglLoad = undefined;
+  mocks.webglContextLossHandlers.length = 0;
   mocks.webglImportPromise = undefined;
+  mocks.webglLoadError = undefined;
   mocks.webglAddons.length = 0;
   mocks.invoke.mockReset();
   mocks.isTauri.mockReset();
@@ -419,6 +427,7 @@ afterEach(() => {
   mocks.titleHandlers.length = 0;
   mocks.terminals.length = 0;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -450,6 +459,11 @@ describe('TerminalPanel', () => {
     };
     mocks.isTauri.mockReturnValue(true);
     mocks.invoke.mockResolvedValue(`${terminalId}-session`);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      queueMicrotask(() => callback(0));
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
     vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key) {
       const value = get.call(this, key);
       return hostReplaced && key === terminalId && value instanceof HTMLDivElement
@@ -460,10 +474,61 @@ describe('TerminalPanel', () => {
     const { rerender } = render(<Harness terminalId={terminalId} />);
     await waitFor(() => expect(hostReplaced).toBe(true));
     rerender(<Harness terminalId={terminalId} fontSize={110} />);
+    await waitFor(() => expect(replacement).toHaveAttribute('data-terminal-renderer', 'loading'));
     act(() => resolveWebglImport?.());
 
     await waitFor(() => expect(mocks.terminals[0]?.loadAddon).toHaveBeenCalledTimes(3));
-    expect(mocks.webglAddons).toHaveLength(1);
+    expect(replacement).toHaveAttribute('data-terminal-renderer', 'webgl');
+    const lifecycle = mocks.channels.at(-1);
+    if (!lifecycle) throw new Error('Terminal lifecycle was not prepared.');
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it('keeps VRT terminals on the DOM renderer without importing WebGL', async () => {
+    const terminalId = `vrt-dom-${crypto.randomUUID()}`;
+    const onWebglImport = vi.fn<() => void>();
+    mocks.onWebglImport = onWebglImport;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockResolvedValue(`${terminalId}-session`);
+    vi.stubEnv('VITE_VISUAL_REGRESSION', 'true');
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      queueMicrotask(() => callback(0));
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+
+    render(<Harness terminalId={terminalId} />);
+    const host = document.querySelector<HTMLDivElement>('.terminal-host');
+    if (!host) throw new Error('The terminal host was not rendered.');
+    await waitFor(() => expect(host).toHaveAttribute('data-terminal-renderer', 'dom'));
+    expect(onWebglImport).not.toHaveBeenCalled();
+    expect(mocks.terminals[0]?.loadAddon).toHaveBeenCalledTimes(2);
+    const lifecycle = mocks.channels.at(-1);
+    if (!lifecycle) throw new Error('Terminal lifecycle was not prepared.');
+    act(() => lifecycle.onmessage?.({ event: 'exited' }));
+  });
+
+  it('falls back to the DOM renderer when WebGL loading fails or loses its context', async () => {
+    const terminalId = `renderer-fallback-${crypto.randomUUID()}`;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.webglLoadError = new Error('WebGL is unavailable');
+    mocks.invoke.mockResolvedValue(`${terminalId}-session`);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      queueMicrotask(() => callback(0));
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+
+    const { rerender } = render(<Harness terminalId={terminalId} />);
+    const host = document.querySelector<HTMLDivElement>('.terminal-host');
+    if (!host) throw new Error('The terminal host was not rendered.');
+    await waitFor(() => expect(host).toHaveAttribute('data-terminal-renderer', 'dom'));
+
+    mocks.webglLoadError = undefined;
+    rerender(<Harness terminalId={terminalId} fontSize={110} />);
+    await waitFor(() => expect(host).toHaveAttribute('data-terminal-renderer', 'webgl'));
+    act(() => mocks.webglContextLossHandlers.at(-1)?.());
+    await waitFor(() => expect(host).toHaveAttribute('data-terminal-renderer', 'dom'));
     const lifecycle = mocks.channels.at(-1);
     if (!lifecycle) throw new Error('Terminal lifecycle was not prepared.');
     act(() => lifecycle.onmessage?.({ event: 'exited' }));

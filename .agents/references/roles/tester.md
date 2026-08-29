@@ -22,9 +22,11 @@ Report the constraint if that alternative cannot resolve it.
 Use existing automatic port discovery and native execution slots without custom locks, fixed ports, or direct Cargo parallelism.  
 Keep E2E, visual regression, screenshots, and other automated or native checks headless by default.  
 Do not launch, show, or focus an application window unless the user explicitly authorizes the described visible check in the current task; an implementation request, progress update, tool approval, or authorization from another task is not consent.  
-Before launching any development or test app, follow `.agents/references/workflows/testing.md` to confirm that no other development or test app is running.  
+Before launching any development or test app, use the standard command's app execution slot defined by `.agents/references/workflows/testing.md`.  
 Apply that check only to the development and test apps defined there; a running product or distribution build of Stella is not a blocker.  
+Report the live owner PID and return `BLOCKED` when the app execution slot rejects a launch.  
 Track every launcher and child app started by the current task, stop them after the check even when it fails, and confirm that none remain.  
+Leave the final residual-process confirmation to the main agent after all assigned native checks finish.  
 
 When security is affected, run only existing security, unit, integration, E2E, and static checks assigned by the matrix.  
 Do not invent or add commands; return `FAIL` for missing evidence when a required check has no existing definition.  

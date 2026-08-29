@@ -20,6 +20,8 @@ Trace every caller and sibling path of the code likely to change.
 Separate observations, hypotheses, and falsification until the root cause is isolated.  
 Define the symptom oracle, record the reproduction rate and stable anomalous value, and list competing hypotheses.  
 Use a reversible intervention or exclusive discriminator to show that the proposed cause controls the anomaly.  
+Do not treat one isolated successful run as causal confirmation.  
+Return `READY_FOR_FIX` only when the original failing command, or a smallest reproduction that preserves its execution order, shows the anomaly is controlled.  
 Use existing repository procedures for commands and leave ports to normal automatic selection.  
 Follow the testing workflow's visible-window permission, single-instance, ownership, and cleanup rules before launching any development or test app.  
 Apply its single-instance check only to the defined development and test apps, not to a product or distribution build of Stella.  
@@ -49,6 +51,6 @@ If given `tmp/sdd/<task>/state.md`, leave it unchanged and return results to the
 
 ## Completion
 
-Return `READY_FOR_FIX` only when causal evidence explains the root cause and minimum fix boundary; otherwise return `DIAGNOSIS_REQUIRED`.  
+Return `READY_FOR_FIX` only when the ordered reproduction supplies causal evidence for the root cause and minimum fix boundary; otherwise return `DIAGNOSIS_REQUIRED`.  
 Stop when the causal gate is satisfied, or when a finite set of conditions demonstrates why reproduction is not possible.  
 Do not return a completed reproduction status while a development or test app started by the current task is still running; return `BLOCKED` if cleanup cannot be confirmed.  

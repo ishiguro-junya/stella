@@ -74,4 +74,5 @@ mise run lint:docs
 
 このコマンドはMarkdownの書式、文章、リンクを検査します。  
 コードや設定も変更した場合は`mise run lint`を実行します。  
-プッシュ前は`mise run ci --smoke`から同じ検査が実行されます。  
+プッシュ前は`mise run verify:push`で`mise run ci --smoke`を実行して対象コミットの証跡を作成します。  
+プッシュ時のLefthookは証跡とGit参照の一致だけを確認し、同じ検査を再実行しません。  

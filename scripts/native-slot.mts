@@ -12,6 +12,7 @@ export async function acquireNativeSlot(
   lockPath: string,
   onWait: (owner: number) => void = (owner) =>
     console.log(`Waiting for native execution slot held by PID ${owner}...`),
+  waitForOwner = true,
 ): Promise<() => Promise<void>> {
   await mkdir(dirname(lockPath), { recursive: true });
   let waiting = false;
@@ -33,6 +34,9 @@ export async function acquireNativeSlot(
     if (Number.isInteger(owner) && owner > 0) {
       try {
         process.kill(owner, 0);
+        if (!waitForOwner) {
+          throw new Error(`Stella app execution slot is held by PID ${owner}.`);
+        }
         if (!waiting) {
           onWait(owner);
           waiting = true;
@@ -87,12 +91,23 @@ async function run(command: string, args: string[], cargoJobs: string): Promise<
 }
 
 async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+  const [firstArgument, ...remainingArguments] = process.argv.slice(2);
+  const appSlot = firstArgument === '--app';
+  const command = appSlot ? remainingArguments[0] : firstArgument;
+  const args = appSlot ? remainingArguments.slice(1) : remainingArguments;
   if (!command) throw new Error('Usage: native-slot.mts <command> [...args]');
 
   const cargoJobs = process.env.CARGO_BUILD_JOBS ?? '2';
-  const release = await acquireNativeSlot(join(commonGitDirectory(), 'stella-native.lock'));
-  console.log(`Native execution slot acquired (Cargo jobs: ${cargoJobs}).`);
+  const release = await acquireNativeSlot(
+    join(commonGitDirectory(), appSlot ? 'stella-app.lock' : 'stella-native.lock'),
+    undefined,
+    !appSlot,
+  );
+  console.log(
+    appSlot
+      ? 'App execution slot acquired.'
+      : `Native execution slot acquired (Cargo jobs: ${cargoJobs}).`,
+  );
   try {
     process.exitCode = await run(command, args, cargoJobs);
   } finally {

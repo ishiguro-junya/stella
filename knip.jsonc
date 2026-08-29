@@ -18,4 +18,8 @@
     "@textlint-ja/textlint-rule-preset-ai-writing",
     "@wdio/local-runner",
   ],
+  "ignoreBinaries": [
+    // プッシュ検査からリポジトリのmiseタスクを実行する。
+    "mise",
+  ],
 }

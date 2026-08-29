@@ -671,15 +671,18 @@ export function TerminalPanel({
       if (!isCurrentHost()) return;
       let initialSize: { rows: number; columns: number } | undefined;
       const enableWebgl = (): void => {
-        if (
-          !runtime.terminal ||
-          runtime.webgl ||
-          runtime.webglLoadingHost === host ||
-          !isCurrentHost()
-        )
+        if (!runtime.terminal || runtime.webglLoadingHost === host || !isCurrentHost()) return;
+        if (import.meta.env.VITE_VISUAL_REGRESSION === 'true') {
+          host.dataset.terminalRenderer = 'dom';
           return;
+        }
+        if (runtime.webgl) {
+          host.dataset.terminalRenderer = 'webgl';
+          return;
+        }
         const terminal = runtime.terminal;
         runtime.webglLoadingHost = host;
+        host.dataset.terminalRenderer = 'loading';
         void import('@xterm/addon-webgl')
           .then(({ WebglAddon }) => {
             if (!isCurrentHost() || runtime.webgl || runtime.terminal !== terminal) return;
@@ -687,10 +690,14 @@ export function TerminalPanel({
             const webgl = new WebglAddon();
             webgl.onContextLoss(() => {
               webgl.dispose();
-              if (runtime.webgl === webgl) delete runtime.webgl;
+              if (runtime.webgl !== webgl) return;
+              delete runtime.webgl;
+              const currentHost = hostRefs.current.get(session.terminalId);
+              if (currentHost) currentHost.dataset.terminalRenderer = 'dom';
             });
             terminal.loadAddon(webgl);
             runtime.webgl = webgl;
+            host.dataset.terminalRenderer = 'webgl';
             requestAnimationFrame(() => {
               if (
                 !isCurrentHost() ||
@@ -704,6 +711,7 @@ export function TerminalPanel({
           })
           .catch(() => {
             // 標準描画は常に使えるため、GPUの失敗で端末を止めない。
+            if (isCurrentHost()) host.dataset.terminalRenderer = 'dom';
           })
           .finally(() => {
             if (runtime.webglLoadingHost === host) delete runtime.webglLoadingHost;
@@ -1256,6 +1264,7 @@ export function TerminalPanel({
                       };
                     }}
                     className="terminal-host"
+                    data-terminal-renderer="loading"
                     role="tabpanel"
                     id={`terminal-pane-${session.terminalId}`}
                     aria-labelledby={`terminal-tab-${session.terminalId}`}

@@ -22,7 +22,10 @@ run = [
 
 [tasks.dev]
 description = "Tauriアプリを開発モードで起動する"
-run = "node --import tsx scripts/native-slot.mts node --import tsx scripts/tauri-hook.mts launch-dev"
+run = [
+  "node --import tsx scripts/native-slot.mts --app true",
+  "node --import tsx scripts/native-slot.mts node --import tsx scripts/tauri-hook.mts launch-dev",
+]
 
 [tasks.reset]
 description = "開発用データを初期状態へ戻す"
@@ -48,6 +51,10 @@ run = [
   fi''',
 ]
 
+[tasks."verify:push"]
+description = "プッシュ前のスモーク検査を記録する"
+run = "node --import tsx scripts/push-verification.mts verify"
+
 [tasks."lint:docs"]
 description = "ドキュメントの書式、文章、リンクを検査する"
 run = [
@@ -70,9 +77,11 @@ run = [
 ]
 
 [tasks."review:preflight"]
-description = "レビュー前に書式、型、TOMLを検査する"
+description = "レビュー前に書式、静的解析、型、TOMLを検査する"
 run = [
   "pnpm exec oxfmt --check .",
+  "pnpm exec oxlint --type-aware --deny-warnings --report-unused-disable-directives .",
+  "pnpm exec knip",
   "mise run typecheck",
   "cargo fmt --all --check",
   "taplo fmt --check",
@@ -166,11 +175,12 @@ arg "[wdio_args]" var=#true double_dash="required"
 '''
 run = [
   '''if [ -z "${STELLA_TEST_APP_BINARY:-}" ]; then
+    node --import tsx scripts/native-slot.mts --app true
     VITE_E2E=true node --import tsx scripts/native-slot.mts node --import tsx scripts/mode-app.mts e2e target/release/stella pnpm exec tauri build --no-bundle --features e2e --config app/native/tauri.e2e.conf.json
   fi''',
   '''
   eval "set -- ${usage_wdio_args-}"
-  STELLA_TEST_MODE=e2e STELLA_TEST_SMOKE=${usage_smoke:-false} STELLA_E2E_HEADLESS=${usage_headless?} pnpm exec wdio run wdio.conf.ts "$@"
+  STELLA_TEST_MODE=e2e STELLA_TEST_SMOKE=${usage_smoke:-false} STELLA_E2E_HEADLESS=${usage_headless?} node --import tsx scripts/native-slot.mts --app pnpm exec wdio run wdio.conf.ts "$@"
   ''',
 ]
 
@@ -179,6 +189,7 @@ description = "ビジュアルリグレッションテストを実行する"
 usage = '''
 flag "--smoke" help="代表画面だけを実行する"
 flag "--update" help="基準画像を更新する"
+arg "[wdio_args]" var=#true double_dash="required"
 '''
 run = [
   '''
@@ -186,6 +197,8 @@ run = [
     echo "--smokeと--updateは同時に指定できません。" >&2
     exit 1
   fi
+  eval "set -- ${usage_wdio_args-}"
+  node --import tsx scripts/visual-regression-options.mts "${usage_update:-false}" "$@" > /dev/null
   if [ "${usage_update:-false}" != "true" ] && [ ! -d tmp/visual-regression/baseline ]; then
     echo "基準画像がありません。mise run test:visual-regression --updateを実行してください。" >&2
     exit 1
@@ -193,9 +206,12 @@ run = [
   rm -rf tmp/visual-regression/current
   ''',
   '''if [ -z "${STELLA_TEST_APP_BINARY:-}" ]; then
-    VITE_E2E=true node --import tsx scripts/native-slot.mts node --import tsx scripts/mode-app.mts vrt target/release/stella pnpm exec tauri build --no-bundle --features e2e --config app/native/tauri.e2e.conf.json --config '{"productName":"Stella (VRT)","identifier":"com.emuni.stella.vrt"}'
+    node --import tsx scripts/native-slot.mts --app true
+    VITE_E2E=true VITE_VISUAL_REGRESSION=true node --import tsx scripts/native-slot.mts node --import tsx scripts/mode-app.mts vrt target/release/stella pnpm exec tauri build --no-bundle --features e2e --config app/native/tauri.e2e.conf.json --config '{"productName":"Stella (VRT)","identifier":"com.emuni.stella.vrt"}'
   fi''',
-  "STELLA_TEST_MODE=vrt STELLA_TEST_SMOKE=${usage_smoke:-false} STELLA_VRT_UPDATE=${usage_update:-false} STELLA_E2E_HEADLESS=true STELLA_SCREENSHOT_OUTPUT=tmp/visual-regression/current pnpm exec wdio run wdio.conf.ts",
+  '''eval "set -- ${usage_wdio_args-}"
+  focused=$(node --import tsx scripts/visual-regression-options.mts false "$@")
+  STELLA_TEST_MODE=vrt STELLA_TEST_SMOKE=${usage_smoke:-false} STELLA_VRT_FOCUSED=$focused STELLA_VRT_UPDATE=${usage_update:-false} STELLA_E2E_HEADLESS=true STELLA_SCREENSHOT_OUTPUT=tmp/visual-regression/current node --import tsx scripts/native-slot.mts --app pnpm exec wdio run wdio.conf.ts "$@"''',
   '''
   if [ "${usage_update:-false}" = "true" ]; then
     rm -rf tmp/visual-regression/baseline
@@ -207,8 +223,9 @@ run = [
 [tasks."screenshot"]
 description = "スクリーンショットを生成する"
 run = [
+  "node --import tsx scripts/native-slot.mts --app true",
   "VITE_E2E=true node --import tsx scripts/native-slot.mts node --import tsx scripts/mode-app.mts scr target/release/stella pnpm exec tauri build --no-bundle --features e2e --config app/native/tauri.e2e.conf.json --config '{\"productName\":\"Stella (SCR)\",\"identifier\":\"com.emuni.stella.scr\"}'",
-  "STELLA_TEST_MODE=scr STELLA_E2E_HEADLESS=true pnpm exec wdio run wdio.conf.ts",
+  "STELLA_TEST_MODE=scr STELLA_E2E_HEADLESS=true node --import tsx scripts/native-slot.mts --app pnpm exec wdio run wdio.conf.ts",
 ]
 
 [tasks.update]

@@ -18,6 +18,9 @@ Invoking this skill does not authorize external writes or unspecified operations
 
 Before publishing, verify the target commit, Git state, required checks, signatures, existing tags, and artifacts.  
 Do not publish with check errors, network failures, expired exceptions, unresolved findings, or new tracked-file changes.  
+An exception is allowed only for a user-approved, explicitly named non-security check after its current evidence and remaining risk are presented.  
+Never except security checks, secret detection, expired exceptions, network failures, signature verification, or artifact verification.  
+Keep review status `BLOCKED` for an unresolved required check and record the exception target, successful checks, remaining risk, and explicit approval separately from the review.  
 
 ## Publish and verify
 

@@ -35,7 +35,7 @@ if (mode === 'launch-dev') {
   process.env.STELLA_DEV_PORT = String(port);
   process.env.TAURI_DATA_DIR = resolve(repositoryRoot, 'tmp', 'tauri-data', 'dev');
   process.env.CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER =
-    'node --import tsx ../../scripts/mode-app.mts dev';
+    'node --import tsx ../../scripts/native-slot.mts --app node --import tsx ../../scripts/mode-app.mts dev';
   console.log(`Development app port: ${port}`);
   try {
     run(executable('tauri'), [
